@@ -31,6 +31,7 @@ SRCS := \
 	src/audio/midi_3ds.c \
 	src/audio/mt32mpu.c \
 	src/audio/sound.c \
+	src/balance_3ds.c \
 	src/codec/format40.c \
 	src/codec/format80.c \
 	src/config.c \

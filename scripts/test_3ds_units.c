@@ -30,6 +30,7 @@ static Unit *freedUnit;
 void Unit_Free(Unit *u) { freedUnit = u; }
 void Sound_Output_Feedback(uint16 id) { (void)id; }
 Structure *Structure_Get_ByPackedTile(uint16 p) {(void)p;return targetIsBuilding ? &depot : NULL;}
+Unit *Unit_Get_ByPackedTile(uint16 p) {(void)p;return NULL;}
 void Unit_LaunchHouseMissile(uint16 p) {(void)p;}
 void Unit_UpdateMap(uint16 type, Unit *u) { (void)type; (void)u; }
 void Map_SetSelection(uint16 p) { g_selectionPosition=p; }
@@ -46,6 +47,19 @@ void Unit_SetDestination(Unit *u,uint16 p) { destinations[u->o.index]=p; destina
 void Unit_SetTarget(Unit *u,uint16 p) { u->targetAttack=p; }
 uint16 Unit_FindTargetAround(uint16 p) { return p; }
 Unit *Tools_Index_GetUnit(uint16 p) { (void)p; return NULL; }
+UnitExt g_unitExt[UNIT_INDEX_MAX];
+WallDragState g_wallDrag;
+bool g_fremenTargetMode = false;
+bool Balance_IsEnabled(void) { return true; }
+bool Balance_CanAttackMove(const Unit *u) { (void)u; return true; }
+void Balance_SetAttackMove(Unit *u, uint16 p) { if (u && u->o.index < UNIT_INDEX_MAX) { g_unitExt[u->o.index].attackMoveActive = 1; g_unitExt[u->o.index].attackMoveTile = p; } }
+void Balance_ClearAttackMove(Unit *u) { if (u && u->o.index < UNIT_INDEX_MAX) { g_unitExt[u->o.index].attackMoveActive = 0; g_unitExt[u->o.index].attackMoveTile = 0; } }
+bool Balance_IsUnitVisibleToHouse(const Unit *u, uint8 h) { (void)u; (void)h; return true; }
+bool Balance_LaunchFremenDrop(uint8 h, uint16 p) { (void)h; (void)p; return true; }
+bool Balance_StartDevastatorFuse(Unit *u) { (void)u; return true; }
+void Balance_WallDragUpdate(uint16 p) { g_wallDrag.endTile = p; }
+int Balance_WallDragGetTiles(uint16 out[5]) { out[0] = g_wallDrag.startTile; return g_wallDrag.active ? 1 : 0; }
+void Balance_WallDragCancel(void) { g_wallDrag.active = 0; }
 int main(void)
 {
  Unit a={0}, b={0};

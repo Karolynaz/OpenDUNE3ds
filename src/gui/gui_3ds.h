@@ -115,6 +115,7 @@ void GUI_3DS_SetTitleLabels(const char **labels);
 bool GUI_3DS_CustomMenuActive(void);
 void GUI_3DS_MenuInput(int dx, int dy, bool confirm);
 uint16 GUI_3DS_TakeDialogEvent(struct Widget *head);
+int  GUI_3DS_TakeDialogAdjustDir(void);
 void GUI_3DS_FactoryBegin(void);
 void GUI_3DS_CacheFactoryPreview(const uint8 *screen1);
 void GUI_3DS_UpdateFactoryPreviewOverlay(const uint8 *screen1, int16 srcY);

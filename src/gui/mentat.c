@@ -112,9 +112,14 @@ static void GUI_Mentat_ShowDialog(uint8 houseID, uint16 stringID, const char *ws
 
 	stringID += STR_HOUSE_HARKONNENFROM_THE_DARK_WORLD_OF_GIEDI_PRIME_THE_SAVAGE_HOUSE_HARKONNEN_HAS_SPREAD_ACROSS_THE_UNIVERSE_A_CRUEL_PEOPLE_THE_HARKONNEN_ARE_RUTHLESS_TOWARDS_BOTH_FRIEND_AND_FOE_IN_THEIR_FANATICAL_PURSUIT_OF_POWER + houseID * 40;
 
+#ifdef __3DS__
+	GFX_ClearBlock(SCREEN_0);
+#endif
 	do {
 		strncpy(g_readBuffer, String_Get_ByIndex(stringID), g_readBufferSize);
+#ifndef __3DS__
 		sleepIdle();
+#endif
 	} while (GUI_Mentat_Show(g_readBuffer, wsaFilename, w1) == 0x8002);
 
 	free(w2);
@@ -140,7 +145,11 @@ int GUI_Mentat_3DS_GetRows(const char *text[11], bool header[11])
 			continue;
 		}
 		const char *title = (const char *)h + 7;
-		text[i] = (g_config.language == LANGUAGE_LITHUANIAN) ? Strings_LT_TranslateMentatTopic(title) : title;
+		if (g_config.language == LANGUAGE_LITHUANIAN) {
+			text[i] = (strcmp(title, "Enhanced Balance") == 0) ? "Patobulintas balansas" : Strings_LT_TranslateMentatTopic(title);
+		} else {
+			text[i] = title;
+		}
 		header[i] = (h[6] == '0');
 		h = String_NextString(h);
 	}
@@ -148,9 +157,63 @@ int GUI_Mentat_3DS_GetRows(const char *text[11], bool header[11])
 }
 #endif
 
+#ifdef __3DS__
+static bool GUI_Mentat_IsRowHeader(uint16 row)
+{
+	uint8 *h = s_helpSubjects;
+	for (uint16 i = 0; i < row; i++) {
+		if (h == NULL || i + s_topHelpList >= s_numberHelpSubjects || *h == '\0') return true;
+		h = String_NextString(h);
+	}
+	if (h == NULL || row + s_topHelpList >= s_numberHelpSubjects || *h == '\0') return true;
+	return (h[6] == '0');
+}
+
+static void GUI_Mentat_SnapSelectableRow(Widget *w, int dir)
+{
+	if (s_numberHelpSubjects == 0) return;
+	int guard = 0;
+	while (GUI_Mentat_IsRowHeader(s_selectedHelpSubject) && guard++ < (int)s_numberHelpSubjects + 12) {
+		if (dir >= 0) {
+			if (s_selectedHelpSubject < 10 && s_topHelpList + s_selectedHelpSubject + 1 < s_numberHelpSubjects) {
+				GUI_Mentat_List_Click(GUI_Widget_Get_ByIndex(w, s_selectedHelpSubject + 4));
+			} else if (s_topHelpList + 11 < s_numberHelpSubjects) {
+				GUI_Widget_Scrollbar_ArrowDown_Click(g_widgetMentatScrollbar);
+			} else {
+				dir = -1;
+				if (s_selectedHelpSubject > 0) {
+					GUI_Mentat_List_Click(GUI_Widget_Get_ByIndex(w, s_selectedHelpSubject + 2));
+				} else {
+					break;
+				}
+			}
+		} else {
+			if (s_selectedHelpSubject != 0) {
+				GUI_Mentat_List_Click(GUI_Widget_Get_ByIndex(w, s_selectedHelpSubject + 2));
+			} else if (s_topHelpList > 0) {
+				GUI_Widget_Scrollbar_ArrowUp_Click(g_widgetMentatScrollbar);
+			} else {
+				dir = 1;
+				if (s_selectedHelpSubject < 10 && s_topHelpList + 1 < s_numberHelpSubjects) {
+					GUI_Mentat_List_Click(GUI_Widget_Get_ByIndex(w, s_selectedHelpSubject + 4));
+				} else {
+					break;
+				}
+			}
+		}
+	}
+}
+#endif
+
 static void GUI_Mentat_HelpListLoop(void)
 {
 	uint16 key;
+
+#ifdef __3DS__
+	s_selectMentatHelp = true;
+	GUI_Mentat_SnapSelectableRow(g_widgetMentatTail, 1);
+	s_selectMentatHelp = false;
+#endif
 
 	for (key = 0; key != 0x8001; sleepIdle()) {
 		Widget *w = g_widgetMentatTail;
@@ -161,10 +224,10 @@ static void GUI_Mentat_HelpListLoop(void)
 
 #ifdef __3DS__
 		if (g_3dsMentatMove) {
- key = g_3dsMentatMove < 0 ? 0x60 : 0x62;
- g_3dsMentatMove = 0;
- }
- /* B button: leave the Mentat help list. */
+			key = g_3dsMentatMove < 0 ? 0x60 : 0x62;
+			g_3dsMentatMove = 0;
+		}
+		/* B button: leave the Mentat help list. */
 		if (g_3dsMentatExit) {
 			g_3dsMentatExit = false;
 			break;
@@ -179,8 +242,15 @@ static void GUI_Mentat_HelpListLoop(void)
 			key = 0;
 		}
 		if (g_3dsMentatScroll != 0) {
-			if (g_3dsMentatScroll < 0) GUI_Widget_Scrollbar_ArrowUp_Click(g_widgetMentatScrollbar);
-			else GUI_Widget_Scrollbar_ArrowDown_Click(g_widgetMentatScrollbar);
+			int dir = (g_3dsMentatScroll < 0) ? -1 : 1;
+			int steps = abs(g_3dsMentatScroll);
+			s_selectMentatHelp = true;
+			for (int i = 0; i < steps; i++) {
+				if (dir < 0) GUI_Widget_Scrollbar_ArrowUp_Click(g_widgetMentatScrollbar);
+				else GUI_Widget_Scrollbar_ArrowDown_Click(g_widgetMentatScrollbar);
+			}
+			GUI_Mentat_SnapSelectableRow(w, dir);
+			s_selectMentatHelp = false;
 			g_3dsMentatScroll = 0;
 		}
 #endif
@@ -200,10 +270,12 @@ static void GUI_Mentat_HelpListLoop(void)
 			case 0x0460:
 				if (s_selectedHelpSubject != 0) {
 					GUI_Mentat_List_Click(GUI_Widget_Get_ByIndex(w, s_selectedHelpSubject + 2));
-					break;
+				} else {
+					GUI_Widget_Scrollbar_ArrowUp_Click(g_widgetMentatScrollbar);
 				}
-
-				GUI_Widget_Scrollbar_ArrowUp_Click(g_widgetMentatScrollbar);
+#ifdef __3DS__
+				GUI_Mentat_SnapSelectableRow(w, -1);
+#endif
 				break;
 
 			case 0x0054:
@@ -212,10 +284,12 @@ static void GUI_Mentat_HelpListLoop(void)
 			case 0x0462:
 				if (s_selectedHelpSubject < 10) {
 					GUI_Mentat_List_Click(GUI_Widget_Get_ByIndex(w, s_selectedHelpSubject + 4));
-					break;
+				} else {
+					GUI_Widget_Scrollbar_ArrowDown_Click(g_widgetMentatScrollbar);
 				}
-
-				GUI_Widget_Scrollbar_ArrowDown_Click(g_widgetMentatScrollbar);
+#ifdef __3DS__
+				GUI_Mentat_SnapSelectableRow(w, 1);
+#endif
 				break;
 
 			case 0x0055:
@@ -224,6 +298,9 @@ static void GUI_Mentat_HelpListLoop(void)
 			case 0x0465: {
 				uint8 i;
 				for (i = 0; i < 11; i++) GUI_Widget_Scrollbar_ArrowUp_Click(g_widgetMentatScrollbar);
+#ifdef __3DS__
+				GUI_Mentat_SnapSelectableRow(w, -1);
+#endif
 			} break;
 
 			case 0x0056:
@@ -232,6 +309,9 @@ static void GUI_Mentat_HelpListLoop(void)
 			case 0x0467: {
 				uint8 i;
 				for (i = 0; i < 11; i++) GUI_Widget_Scrollbar_ArrowDown_Click(g_widgetMentatScrollbar);
+#ifdef __3DS__
+				GUI_Mentat_SnapSelectableRow(w, 1);
+#endif
 			} break;
 
 			case 0x0041: /* MOUSE LEFT BUTTON */
@@ -275,6 +355,28 @@ static void GUI_Mentat_LoadHelpSubjects(bool init)
 	fileID = ChunkFile_Open(s_mentatFilename);
 	length = ChunkFile_Read(fileID, HTOBE32(CC_NAME), helpDataList, GFX_Screen_GetSize_ByIndex(SCREEN_1));
 	ChunkFile_Close(fileID);
+
+#ifdef __3DS__
+	/* Inject synthetic "Enhanced Balance" changelog entry at the top of the Mentat Help list */
+	{
+		static const char topicTitle[] = "Enhanced Balance";
+		uint8 entrySize = (uint8)(7 + sizeof(topicTitle) + 1); /* header(7) + title+NUL + trailing size */
+		uint32 maxBuf = GFX_Screen_GetSize_ByIndex(SCREEN_1);
+		if (length + entrySize < maxBuf) {
+			memmove(helpDataList + entrySize, helpDataList, length);
+			helpDataList[0] = entrySize;
+			helpDataList[1] = 0xFF;
+			helpDataList[2] = 0xFF;
+			helpDataList[3] = 0xFF;
+			helpDataList[4] = 0xFF;
+			helpDataList[5] = '1';
+			helpDataList[6] = '1';
+			memcpy(helpDataList + 7, topicTitle, sizeof(topicTitle));
+			helpDataList[entrySize - 1] = 1; /* Always available from mission 1 */
+			length += entrySize;
+		}
+	}
+#endif
 
 	s_numberHelpSubjects = 0;
 	helpSubjects = helpDataList;
@@ -331,7 +433,7 @@ static void GUI_Mentat_Draw(bool force)
 	for (i = 0; i < 11; i++) {
 		char *title = (char *)helpSubjects + 7;
 		if (g_config.language == LANGUAGE_LITHUANIAN) {
-			title = (char *)Strings_LT_TranslateMentatTopic(title);
+			title = (strcmp(title, "Enhanced Balance") == 0) ? "Patobulintas balansas" : (char *)Strings_LT_TranslateMentatTopic(title);
 		}
 		line->drawParameterDown.text     = title;
 		line->drawParameterSelected.text = title;
@@ -454,6 +556,7 @@ bool GUI_Widget_Mentat_Click(Widget *w)
 
 #ifdef __3DS__
 	uint16 oldSelectionType = g_selectionType;
+	GFX_ClearBlock(SCREEN_0);
 	g_selectionType = SELECTIONTYPE_MENTAT;
 #endif
 
@@ -468,11 +571,17 @@ bool GUI_Widget_Mentat_Click(Widget *w)
 	Sprites_LoadTiles();
 #ifdef __3DS__
 	GUI_ChangeSelectionType(oldSelectionType);
-#endif
-
+	g_cursorSpriteID = g_cursorDefaultSpriteID;
+	Sprites_SetMouseSprite(0, 0, g_sprites[g_cursorSpriteID]);
+	if (g_selectionType == SELECTIONTYPE_MENTAT) {
+		g_textDisplayNeedsUpdate = true;
+		GUI_DrawInterfaceAndRadar(SCREEN_0);
+	}
+#else
 	g_textDisplayNeedsUpdate = true;
 
 	GUI_DrawInterfaceAndRadar(SCREEN_0);
+#endif
 
 	Music_Play(Tools_RandomLCG_Range(0, 5) + 8);
 
@@ -1029,6 +1138,84 @@ static void GUI_Mentat_ShowHelp(void)
 #ifdef __3DS__
 	/* Pause the help list renderer while SCREEN_1 is reused for compressed text and WSA frames. */
 	g_3dsMentatHelpActive = false;
+
+	if (offset == 0xFFFFFFFFu) {
+		static const char changelogEN[] =
+			"ENHANCED BALANCE (Toggle in Settings: Balance)\r\r"
+			"CONTROLS & QOL: Combat Move acts as Attack-Move. "
+			"Harvesters pick the closest safe spice field and avoid enemy turrets. "
+			"Nearest free Carryall responds, and damaged vehicles gain a Carryall Repair button. "
+			"Sandworms give a one-time Wormsign alert and radar ping when spotted.\r\r"
+			"ECONOMY & BASE: Concrete slabs build instantly. Silos hold 2000 credits. "
+			"Spice Blooms spawn more often after level 3. Once per mission, if you lose all Harvesters and cannot buy one "
+			"(no Heavy Factory or <300 credits), your House loans a Harvester in 30s (first load repays debt). "
+			"Starport is 15-20% cheaper (max stock 4). MCV costs 550 and deploys on any rock.\r\r"
+			"PALACE & STEALTH: Own stealthed units are semi-transparent; enemies only see a moving shimmer unless within 1 tile or near turrets. "
+			"Atreides Fremen drop on any unveiled tile (3 stealthed rocket squads, +20% damage; 1 indestructible 10s Thumper summons 1 Sandworm). "
+			"Ordos Saboteur walks safely on Move, destroys buildings with splash, and Outpost sabotage disables enemy radar while revealing units. "
+			"Harkonnen Death Hand is more accurate with a longer cooldown.\r\r"
+			"TERRAIN & INFANTRY: Infantry on Rock gain -25% cover vs projectiles and 45% crush dodge, while open sand gives no cover (15% dodge). "
+			"Light Infantry run faster (countering Troopers & Saboteurs up close), while bullets bounce off heavy tank armor & buildings (-45%). "
+			"Rocket Troopers run slower and deal anti-armor (+35%) & anti-air (+45%) rocket damage beyond 2 tiles, switching to SMGs up close.\r\r"
+			"VEHICLES & ARTILLERY: Trike/Raider machine guns shred infantry (+65%) but bounce off heavy tanks (-45%). "
+			"Quad fires light AP pods (+35% vs infantry, +25% vs Trikes/Launchers/Harvesters). "
+			"Combat Tank is faster, stronger (30 dmg), accurate on the move, and counters light vehicles & Launchers (+25%). "
+			"Siege Tank fires farther (range 6) with HE shells (+35% vs buildings & infantry), losing accuracy while moving. "
+			"Launcher (range 9, min 3) deals +20% to buildings & turrets, missing fast Trikes.\r\r"
+			"HOUSES, AIR & DEFENSES: Atreides +20% sight; Sonic Tank has 140 HP and no friendly fire (85% vs heavy armor). "
+			"Ordos +20% speed; Deviator costs 550 (140 HP), locks vehicles 30s until hit, and poisons enemy infantry. "
+			"Harkonnen tanks gain +18% HP & damage (-15% speed, +15% cost except Devastator at 800, which gains +20% vs heavy armor & buildings and a 5s destruct fuse). "
+			"Ornithopters (45 HP, 6 rockets) resist bullets (-50%) and rearm at High Tech Factory. "
+			"Walls have 150 HP (5-tile drag); turrets shoot over allied walls; Gun Turret (100 cr.) counters infantry/light; Rocket Turret counters air and requires power.";
+
+		static const char changelogLT[] =
+			"PATOBULINTAS BALANSAS (Perjungiama Settings: Balansas)\r\r"
+			"VALDYMAS IR QOL: Kovinių vienetų ėjimas veikia kaip Attack-Move. "
+			"Harvesteriai renkasi artimiausią saugų prieskonių lauką ir vengia bokštelių. "
+			"Remontui atskrenda artimiausias Carryall, o apgadinta technika turi Carryall remonto mygtuką. "
+			"Pasirodžius kirmėlei vieną kartą duodamas Wormsign įspėjimas ir žyma radare.\r\r"
+			"EKONOMIKA IR BAZĖ: Betono plokštės pastatomos akimirksniu. Saugyklų talpa 2000. "
+			"Po 3 misijos dažniau atsiranda Spice Bloom. Kartą per misiją, netekus visų Harvesterių ir negalint nusipirkti "
+			"(nėra Heavy Factory arba <300 kr.), šeima po 30s paskolina naują (pirmas krovinys grąžina skolą). "
+			"Starport 15-20% pigesnis (iki 4 vnt.). MCV kainuoja 550 ir išsiskleidžia ant bet kokios uolos.\r\r"
+			"PALACE IR STEALTH: Jūsų nematomi vienetai rodomi pusiau skaidrūs, priešas mato tik virpėjimą judant (atidengia bokšteliai arba vienetai per 1 lang.). "
+			"Atreides Fremenai išlenda pasirinktoje atidengtoje vietoje (3 nematomi būriai, +20% žalos; 1 nesunaikinamas 10s Thumperis iškviečia 1 kirmėlę). "
+			"Ordos Saboteur ramiai eina per Move, sunaikina pastatą su žala aplink, o Outpost diversija išjungia priešo radarą ir atidengia jo vienetus. "
+			"Harkonnen Death Hand tikslesnė, bet kraunasi ilgiau.\r\r"
+			"VIETOVĖ IR PĖSTININKAI: Pėstininkai ant uolų gauna -25% priedangą nuo ugnies ir 45% šansą išsisukti nuo vikšrų, o atvirame smėlyje priedangos neturi (15%). "
+			"Light Infantry bėga greičiau ir naikina raketininkus bei diversantus (+40%), bet jų kulkos atšoka nuo tankų šarvų ir pastatų (-45%). "
+			"Rocket Troopers lėtesni: iš toli (>2 lang.) muša šarvus (+35%) ir lėktuvus (+45%) raketomis, o prisileidę per <=2 lang. pereina prie automatų.\r\r"
+			"TECHNIKA IR ARTILERIJA: Trike/Raider kulkosvaidžiai pjauna pėstininkus (+65%), bet atšoka nuo tankų ir pastatų (-45%). "
+			"Quad šaudo lengvomis AP kasetėmis (+35% prieš pėstininkus, +25% prieš Trike/Launcher/Harvester). "
+			"Combat Tank greitesnis, stipresnis (30 žalos), tikslus judėdamas ir naikina lengvąją techniką bei Launcher (+25%). "
+			"Siege Tank šaudo toliau (6 lang.) fugasais (+35% prieš pastatus ir pėstininkus), bet netikslus judėdamas. "
+			"Launcher (9 lang., min. 3) daro +20% pastatams ir bokšteliams, bet nepataiko į greitus Trike.\r\r"
+			"ŠEIMOS, ORAS IR GYNYBA: Atreides +20% matomumas; Sonic Tank turi 140 HP, nežeidžia savų (85% prieš sunkiuosius tankus). "
+			"Ordos +20% greitis; Deviator kainuoja 550 (140 HP), perima techniką 30s iki smūgio, o pėstininkus nuodija dujomis. "
+			"Harkonnen tankai turi +18% HP ir žalos (-15% greitis, +15% kaina, išskyrus Devastator už 800 kr., kuris daro +20% tankams/pastatams ir turi 5s sprogimo laikmatį). "
+			"Ornitopteriai (45 HP, 6 raketos) atsparūs kulkoms (-50%) ir pasipildo High Tech Factory. "
+			"Sienos 150 HP (iki 5 lang.); bokšteliai šaudo per savas sienas; Gun Turret (100 kr.) prieš pėstininkus/Trike; Rocket Turret prieš lėktuvus ir reikalauja elektros.";
+
+		ReadBuffer_EnsureAllocated();
+		const char *srcTxt = (g_config.language == LANGUAGE_LITHUANIAN) ? changelogLT : changelogEN;
+		strncpy(g_readBuffer, srcTxt, g_readBufferSize - 1);
+		((char *)g_readBuffer)[g_readBufferSize - 1] = '\0';
+
+		picture = g_scenario.pictureBriefing;
+		desc    = NULL;
+		text    = (char *)g_readBuffer;
+		loopAnimation = true;
+
+		GUI_Mentat_Loop(picture, desc, text, loopAnimation, g_widgetMentatFirst);
+
+		GUI_Widget_MakeNormal(g_widgetMentatFirst, false);
+		GUI_Mentat_LoadHelpSubjects(false);
+		GUI_Mentat_Create_HelpScreen_Widgets();
+		GUI_Mentat_Draw(true);
+		GUI_3DS_SetMentatButtons(NULL);
+		g_3dsMentatHelpActive = true;
+		return;
+	}
 #endif
 
 	fileID = ChunkFile_Open(s_mentatFilename);

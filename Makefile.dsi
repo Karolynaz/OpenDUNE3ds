@@ -39,6 +39,7 @@ SRCS := \
 	src/audio/midi_dsi_bank.c \
 	src/audio/mt32mpu.c \
 	src/audio/sound.c \
+	src/balance_3ds.c \
 	src/codec/format40.c \
 	src/codec/format80.c \
 	src/config.c \
@@ -131,6 +132,12 @@ OBJS := $(patsubst src/%.c,$(BUILD_DIR)/%.o,$(SRCS))
 all: $(TARGET).nds
 
 HOT_ARM_OBJS := \
+	$(BUILD_DIR)/balance_3ds.o \
+	$(BUILD_DIR)/unit.o \
+	$(BUILD_DIR)/map.o \
+	$(BUILD_DIR)/script/script.o \
+	$(BUILD_DIR)/script/unit.o \
+	$(BUILD_DIR)/input/input_dsi.o \
 	$(BUILD_DIR)/video/video_dsi.o \
 	$(BUILD_DIR)/gui/gui.o \
 	$(BUILD_DIR)/gui/gui_3ds.o \

@@ -21,7 +21,7 @@ with open(sys.argv[1], 'w') as out:
             depth += (source[end]=='{') - (source[end]=='}'); end+=1
         out.write(source[start:end]+'\n')
 PYCORE
-for test in ui midi speech units paths keyboard harvester; do
+for test in ui midi speech units paths keyboard harvester balance; do
     extra=(-I "$test_dir")
     if [[ "$test" == ui || "$test" == midi || "$test" == speech || "$test" == keyboard ]]; then extra=(-I scripts/test_stubs); fi
     if [[ "$test" == units ]]; then

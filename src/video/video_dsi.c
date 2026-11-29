@@ -33,7 +33,7 @@ static const uint8 s_goldBGR[10][3] = {
 };
 
 /* DS 16-bit BGR555 LUTs with bit 15 set (opaque alpha bit for BMP16 mode). */
-static uint16 s_maskLUT16[8][256];
+static DTCM_BSS uint16 s_maskLUT16[8][256];
 static uint16 s_maskDimLUT16[8][256];
 
 static int s_topBg = -1;
@@ -256,7 +256,7 @@ void *Video_GetFrameBuffer(uint16 size)
 }
 
 /* Direct 1:1 blit for Top Screen (256x192 -> 256x192 RGB15, 4 pixels / 2 words per step). */
-static void Video_BlitTopDirect(u16 *vramDst, const uint8 *src, const uint8 *maskBuf, bool modalActive)
+static ITCM_CODE void Video_BlitTopDirect(u16 *vramDst, const uint8 *src, const uint8 *maskBuf, bool modalActive)
 {
 	if (!modalActive) {
 		u32 *dst32 = (u32 *)vramDst;
@@ -316,7 +316,7 @@ static void Video_BlitTopDirect(u16 *vramDst, const uint8 *src, const uint8 *mas
 
 /* Smooth 5->4 horizontal + vertical weighted RGB15 downscale: 320x240 -> 256x192.
  * Uses SWAR 2-pixels-per-u32 vertical blending for ~2x speedup on ARM946E-S. */
-static void Video_BlitBottomScaled54(const uint8 *src, const uint8 *maskBuf, const uint16 lut[8][256])
+static ITCM_CODE void Video_BlitBottomScaled54(const uint8 *src, const uint8 *maskBuf, const uint16 lut[8][256])
 {
 	static uint16 rowBuf[5][DSI_PHYS_W] __attribute__((aligned(32)));
 
@@ -369,7 +369,7 @@ static void Video_BlitBottomScaled54(const uint8 *src, const uint8 *maskBuf, con
 	dmaCopyWords(3, s_botStaging, BG_BMP_RAM_SUB(0), sizeof(s_botStaging));
 }
 
-static uint32 HashBottomScreen(const uint8 *buf, const uint8 *mask, bool modalActive)
+static ITCM_CODE uint32 HashBottomScreen(const uint8 *buf, const uint8 *mask, bool modalActive)
 {
 	uint32 h = 0x811C9DC5u ^ s_paletteVersion ^ (modalActive ? 0x5A5A5A5Au : 0u);
 	const u32 *b32 = (const u32 *)buf;

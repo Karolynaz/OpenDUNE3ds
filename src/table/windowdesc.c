@@ -81,7 +81,7 @@ WindowDesc g_gameControlWindowDesc = {
 	/* index       */ 16,
 	/* stringID    */ STR_GAME_CONTROLS,
 	/* addArrows   */ false,
-	/* widgetCount */ 9,
+	/* widgetCount */ 10,
 	{ /* widgets */
 		{ /* 0 */
 		/* stringID      */ -10, /* Music state. */
@@ -147,9 +147,18 @@ WindowDesc g_gameControlWindowDesc = {
 		/* shortcut2     */ 0,
 		},
 		{ /* 7 */
-		/* stringID      */ (uint16)-15, /* Language state */
+		/* stringID      */ (uint16)-21, /* Balance state */
 		/* offsetX       */ 152,
 		/* offsetY       */ 102,
+		/* width         */ 80,
+		/* height        */ 12,
+		/* labelStringID */ (uint16)-22, /* Balance label */
+		/* shortcut2     */ 0,
+		},
+		{ /* 8 */
+		/* stringID      */ (uint16)-15, /* Language state */
+		/* offsetX       */ 152,
+		/* offsetY       */ 114,
 		/* width         */ 80,
 		/* height        */ 12,
 		/* labelStringID */ (uint16)-16, /* Language label */
@@ -158,7 +167,7 @@ WindowDesc g_gameControlWindowDesc = {
 		{ /* Previous */
 		/* stringID      */ STR_PREVIOUS,
 		/* offsetX       */ 96,
-		/* offsetY       */ 117,
+		/* offsetY       */ 127,
 		/* width         */ 136,
 		/* height        */ 13,
 		/* labelStringID */ STR_NULL,

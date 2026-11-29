@@ -15,6 +15,7 @@
 #include "../unit.h"
 #ifdef __3DS__
 #include "../unit_3ds.h"
+#include "../balance_3ds.h"
 #endif
 
 
@@ -68,6 +69,7 @@ void Unit_Init(void)
 {
 #ifdef __3DS__
 	Unit_3DS_Init();
+	Balance_Init();
 #endif
 	memset(g_unitArray, 0, sizeof(g_unitArray));
 	memset(g_unitFindArray, 0, sizeof(g_unitFindArray));
@@ -156,6 +158,10 @@ Unit *Unit_Allocate(uint16 index, uint8 type, uint8 houseID)
 
 	g_unitFindArray[g_unitFindCount++] = u;
 
+#ifdef __3DS__
+	Balance_ResetUnit(u->o.index, type);
+#endif
+
 	return u;
 }
 
@@ -169,6 +175,7 @@ void Unit_Free(Unit *u)
 	int i;
 #ifdef __3DS__
 	Unit_3DS_ForgetUnit(u);
+	Balance_OnUnitFreed(u->o.index);
 #endif
 
 	memset(&u->o.flags, 0, sizeof(u->o.flags));

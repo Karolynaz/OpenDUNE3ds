@@ -9,6 +9,9 @@
 #include "types.h"
 
 #include "save.h"
+#ifdef __3DS__
+#include "balance_3ds.h"
+#endif
 
 #include "house.h"
 #include "map.h"
@@ -109,6 +112,9 @@ static bool Save_Main(FILE *fp, char *description)
 	if (!Save_Chunk(fp, "MAP ", &Map_Save)) return false;
 	if (!Save_Chunk(fp, "TEAM", &Team_Save)) return false;
 	if (!Save_Chunk(fp, "ODUN", &UnitNew_Save)) return false;
+#ifdef __3DS__
+	if (!Save_Chunk(fp, "D3DS", &Balance_Save)) return false;
+#endif
 
 	/* Write the total length of all data in the FORM chunk */
 	long end = ftell(fp);

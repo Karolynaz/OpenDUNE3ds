@@ -194,6 +194,7 @@ static void Video_BlitRotatedBGR8(u8 *fb, const uint8 *src, const uint8 *maskBuf
 	const int stride2 = width * 2;
 	const int stride3 = width * 3;
 	const int stride4 = width * 4;
+	const uint32 *lut0 = lut[0];
 	for (int x0 = 0; x0 < width; x0 += 16) {
 		int xEnd = x0 + 16;
 		if (xEnd > width) xEnd = width;
@@ -202,10 +203,22 @@ static void Video_BlitRotatedBGR8(u8 *fb, const uint8 *src, const uint8 *maskBuf
 			const uint8 *m = maskBuf + 239 * stride + x;
 			uint32 *dst32 = (uint32 *)(fb + x * 720);
 			for (int cnt = 60; cnt > 0; cnt--) {
-				uint32 c0 = lut[m[0] & 7][s[0]];
-				uint32 c1 = lut[m[-stride] & 7][s[-stride]];
-				uint32 c2 = lut[m[-stride2] & 7][s[-stride2]];
-				uint32 c3 = lut[m[-stride3] & 7][s[-stride3]];
+				uint8 m0 = m[0];
+				uint8 m1 = m[-stride];
+				uint8 m2 = m[-stride2];
+				uint8 m3 = m[-stride3];
+				uint32 c0, c1, c2, c3;
+				if ((m0 | m1 | m2 | m3) == 0) {
+					c0 = lut0[s[0]];
+					c1 = lut0[s[-stride]];
+					c2 = lut0[s[-stride2]];
+					c3 = lut0[s[-stride3]];
+				} else {
+					c0 = lut[m0 & 7][s[0]];
+					c1 = lut[m1 & 7][s[-stride]];
+					c2 = lut[m2 & 7][s[-stride2]];
+					c3 = lut[m3 & 7][s[-stride3]];
+				}
 				dst32[0] = c0 | (c1 << 24);
 				dst32[1] = (c1 >> 8) | (c2 << 16);
 				dst32[2] = (c2 >> 16) | (c3 << 8);

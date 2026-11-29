@@ -14,6 +14,12 @@
 #include "sprites.h"
 #include "video/video.h"
 #include "os/error.h"
+#ifdef __NDS__
+#include <nds/ndstypes.h>
+#define DSI_ITCM_CODE ITCM_CODE
+#else
+#define DSI_ITCM_CODE
+#endif
 
 uint8 g_paletteActive[256 * 3];
 uint8 *g_palette1 = NULL;
@@ -208,7 +214,7 @@ void GFX_Uninit(void)
  * @param y The y-coordinate to draw the sprite.
  * @param houseID The house the sprite belongs (for recolouring).
  */
-void GFX_DrawTile(uint16 tileID, uint16 x, uint16 y, uint8 houseID)
+DSI_ITCM_CODE void GFX_DrawTile(uint16 tileID, uint16 x, uint16 y, uint8 houseID)
 {
 	int i, j;
 	uint8 *icon_palette;
@@ -245,18 +251,49 @@ void GFX_DrawTile(uint16 tileID, uint16 x, uint16 y, uint8 houseID)
 	/*if (tileID <= 33 || (tileID >= 108 && tileID <= 124)) {*/
 	/* We've found that all "transparent" icons/tiles have 0 (transparent) as color 0 */
 	if (icon_palette[0] == 0) {
-		for (j = 0; j < s_tileHeight; j++) {
-			for (i = 0; i < s_tileWidth; i++) {
-				uint8 left  = icon_palette[(*rptr) >> 4];
-				uint8 right = icon_palette[(*rptr) & 0xF];
-				rptr++;
-
-				if (left != 0) *wptr = left;
-				wptr++;
-				if (right != 0) *wptr = right;
-				wptr++;
+		if (s_tileWidth == 8 && (((uintptr_t)rptr & 3) == 0)) {
+			for (j = 0; j < s_tileHeight; j++) {
+				uint32 w0 = ((const uint32 *)rptr)[0];
+				uint32 w1 = ((const uint32 *)rptr)[1];
+				rptr += 8;
+				if ((w0 | w1) != 0) {
+					uint32 words[2] = { w0, w1 };
+					for (int k = 0; k < 2; k++) {
+						uint32 w = words[k];
+						if (w != 0) {
+							for (int b = 0; b < 4; b++, w >>= 8) {
+								uint8 px = (uint8)w;
+								if (px != 0) {
+									uint8 left  = icon_palette[px >> 4];
+									uint8 right = icon_palette[px & 0xF];
+									if (left != 0) wptr[0] = left;
+									if (right != 0) wptr[1] = right;
+								}
+								wptr += 2;
+							}
+						} else {
+							wptr += 8;
+						}
+					}
+				} else {
+					wptr += 16;
+				}
+				wptr += s_tileSpacing;
 			}
-			wptr += s_tileSpacing;
+		} else {
+			for (j = 0; j < s_tileHeight; j++) {
+				for (i = 0; i < s_tileWidth; i++) {
+					uint8 px = *rptr++;
+					if (px != 0) {
+						uint8 left  = icon_palette[px >> 4];
+						uint8 right = icon_palette[px & 0xF];
+						if (left != 0) wptr[0] = left;
+						if (right != 0) wptr[1] = right;
+					}
+					wptr += 2;
+				}
+				wptr += s_tileSpacing;
+			}
 		}
 	} else if (s_tileWidth == 8 && (((uintptr_t)wptr & 3) == 0)) {
 		for (j = 0; j < s_tileHeight; j++) {

@@ -63,6 +63,34 @@ void DSP_Uninit(void)
 	s_dspInitialized = false;
 }
 
+static void DSP_ConvertUnsignedToSigned(int8 *dst, const uint8 *src, uint32 n)
+{
+	uint32 i = 0;
+	while (i < n && (((uintptr_t)(dst + i) & 3u) != 0u)) {
+		dst[i] = (int8)(src[i] ^ 0x80u);
+		i++;
+	}
+	if ((((uintptr_t)(src + i)) & 3u) == 0u) {
+		while (i + 4u <= n) {
+			*(uint32 *)(dst + i) = (*(const uint32 *)(src + i)) ^ 0x80808080u;
+			i += 4u;
+		}
+	} else {
+		while (i + 4u <= n) {
+			uint32 packed = (uint32)src[i]
+			              | ((uint32)src[i + 1u] << 8)
+			              | ((uint32)src[i + 2u] << 16)
+			              | ((uint32)src[i + 3u] << 24);
+			*(uint32 *)(dst + i) = packed ^ 0x80808080u;
+			i += 4u;
+		}
+	}
+	while (i < n) {
+		dst[i] = (int8)(src[i] ^ 0x80u);
+		i++;
+	}
+}
+
 void DSP_Play(const uint8 *data)
 {
 	extern void midi_3ds_pump(void);
@@ -98,6 +126,8 @@ void DSP_Play(const uint8 *data)
 			uint32 effRate = sampleRate ? sampleRate : silRate;
 			uint32 silSamples = (uint32)(((uint64)period * effRate) / silRate);
 			totalSamples += silSamples;
+		} else if (blockType > 9) {
+			break;
 		}
 
 		blk += 4 + blockLen;
@@ -134,14 +164,12 @@ void DSP_Play(const uint8 *data)
 		if (blockType == 1 && blockLen > 2 && blk[5] == 0) {
 			uint32 n = blockLen - 2;
 			if (n > totalSamples - written) n = totalSamples - written;
-			const uint8 *src = blk + 6;
-			for (uint32 i = 0; i < n; i++) dst[written + i] = (int8)((int)src[i] - 128);
+			DSP_ConvertUnsignedToSigned(dst + written, blk + 6, n);
 			written += n;
 		} else if (blockType == 2) {
 			uint32 n = blockLen;
 			if (n > totalSamples - written) n = totalSamples - written;
-			const uint8 *src = blk + 4;
-			for (uint32 i = 0; i < n; i++) dst[written + i] = (int8)((int)src[i] - 128);
+			DSP_ConvertUnsignedToSigned(dst + written, blk + 4, n);
 			written += n;
 		} else if (blockType == 3 && blockLen >= 3) {
 			uint32 period = (uint32)READ_LE_UINT16(blk + 4) + 1u;
@@ -150,6 +178,8 @@ void DSP_Play(const uint8 *data)
 			if (n > totalSamples - written) n = totalSamples - written;
 			memset(dst + written, 0, n);
 			written += n;
+		} else if (blockType > 9) {
+			break;
 		}
 
 		blk += 4 + blockLen;

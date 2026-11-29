@@ -19,7 +19,7 @@ int16 g_boxSelectStartX, g_boxSelectStartY, g_boxSelectCurrX, g_boxSelectCurrY;
 Widget *g_widgetLinkedListTail, *g_widgetInvoiceTail;
 WidgetProperties g_widgetProperties[22];
 WindowDesc g_savegameNameWindowDesc;
-Widget g_table_windowWidgets[11];
+Widget g_table_windowWidgets[12];
 FactoryWindowItem g_factoryWindowItems[25];
 uint16 g_factoryWindowBase, g_factoryWindowSelected, g_factoryWindowTotal, g_factoryWindowUpgradeCost;
 bool g_factoryWindowConstructionYard, g_factoryWindowStarport;
@@ -133,6 +133,30 @@ void Unit_3DS_UpdateBoxSelection(int16 x,int16 y) {(void)x;(void)y;}
 void Unit_3DS_FinishBoxSelection(void) {g_boxSelectActive=false;}
 void Unit_3DS_ClearSelection(void) {g_unitSelected=NULL;g_selectedUnitsCount=0;}
 Structure *Structure_Find(PoolFindStruct *find) {(void)find;return NULL;}
+Unit *Unit_Find(PoolFindStruct *find) {(void)find;return NULL;}
+int16 Structure_IsValidBuildLocation(uint16 p, StructureType t) {(void)p;(void)t;return 1;}
+tile32 Tile_UnpackTile(uint16 packed) { tile32 t = { (uint16)((packed & 0x3F) << 8), (uint16)(((packed >> 6) & 0x3F) << 8) }; return t; }
+tile32 Tile_Center(tile32 t) { t.x = (t.x & 0xFF00) | 0x80; t.y = (t.y & 0xFF00) | 0x80; return t; }
+UnitExt g_unitExt[UNIT_INDEX_MAX];
+HouseExt g_houseExt[HOUSE_MAX];
+PendingWormCall g_pendingWorms[MAX_PENDING_WORMS];
+PendingFremenDrop g_pendingFremen[HOUSE_MAX];
+WallDragState g_wallDrag;
+bool g_fremenTargetMode = false;
+uint8 g_activeDevastatorFuses = 0;
+bool Balance_IsEnabled(void) { return true; }
+uint16 Balance_GetSpecialCountDown(uint8 h) { return (h == HOUSE_HARKONNEN) ? 780 : 300; }
+uint16 Balance_GetUnitMaxHP(const Unit *u) { return (u && u->o.type < UNIT_MAX) ? g_table_unitInfo[u->o.type].o.hitpoints : 1; }
+bool Balance_IsUnitVisibleToHouse(const Unit *u, uint8 h) {(void)u;(void)h;return true;}
+bool Balance_HasAliveFremen(uint8 h) {(void)h;return false;}
+bool Balance_CanSelectedFremenCallWorm(void) {return false;}
+bool Balance_SelectedFremenCallWorm(void) {return false;}
+bool Balance_HasRepairableSelection(void) {return false;}
+bool Balance_RequestCarryallRepair(void) {return false;}
+bool Balance_IsRadarBlackedOut(uint8 h) {(void)h;return false;}
+bool Balance_IsEnemyRevealed(uint8 v, uint8 t) {(void)v;(void)t;return false;}
+void Balance_WallDragUpdate(uint16 p) { g_wallDrag.endTile = p; }
+int Balance_WallDragGetTiles(uint16 out[5]) { out[0] = g_wallDrag.startTile; return g_wallDrag.active ? 1 : 0; }
 #include "../src/input/input_3ds.c"
 
 /* Optional layout preview uses fixture art, not game assets. */
@@ -752,9 +776,11 @@ int main(void)
 		static uint8 regions[304 * 120];
 		g_fileRgnclkCPS = regions;
 		memset(screens[0], 77, sizeof(screens[0]));
+		screens[0][(SCREEN_HEIGHT - 1) * SCREEN_WIDTH + (SCREEN_WIDTH - 1)] = 123;
 		GUI_3DS_StrategicBegin();
 		GUI_3DS_RenderTopScreen();
 		assert(g_topScreenUIMask[100 * 400 + 200] == 0);
+		assert(g_topScreenBuffer[(TOP_HEIGHT - 1) * TOP_WIDTH + (TOP_WIDTH - 1)] == 123);
 		GUI_3DS_StrategicSelecting((1u << 5) | (1u << 7));
 		GUI_3DS_RenderTopScreen();
 		assert(g_topScreenUIMask[100 * 400 + 200] == 2);
@@ -997,6 +1023,45 @@ int main(void)
 		assert(g_topScreenUIMask[102 * TOP_WIDTH + 200] == TACTICAL_UI_MASK);
 		g_unitSelected = NULL;
 		unitOnScreen = false;
+	}
+
+	/* Settings dialog: Left/Right adjusts focused setting without moving focus, and skips Back (STR_PREVIOUS). */
+	{
+		Widget sw[10] = {{0}};
+		for (int i = 0; i < 10; i++) {
+			sw[i].index = (uint16)(0x1E + i);
+			sw[i].width = 100;
+			sw[i].height = 16;
+			sw[i].stringID = (i == 9) ? STR_PREVIOUS : STR_NULL;
+			sw[i].next = (i < 9) ? &sw[i + 1] : NULL;
+		}
+		g_widgetLinkedListTail = &sw[0];
+		g_gameControlWindowDesc.widgetCount = 10;
+		GUI_3DS_SetWindow(&g_gameControlWindowDesc);
+		/* Move down to Game speed (row 2 = index 0x20) */
+		GUI_3DS_MenuInput(0, 1, false);
+		GUI_3DS_MenuInput(0, 1, false);
+		/* Right arrow increments (+1) without changing row */
+		GUI_3DS_MenuInput(1, 0, false);
+		assert(GUI_3DS_TakeDialogEvent(&sw[0]) == (0x8000 | 0x20));
+		assert(GUI_3DS_TakeDialogAdjustDir() == 1);
+		/* Left arrow decrements (-1) on the same row */
+		GUI_3DS_MenuInput(-1, 0, false);
+		assert(GUI_3DS_TakeDialogEvent(&sw[0]) == (0x8000 | 0x20));
+		assert(GUI_3DS_TakeDialogAdjustDir() == -1);
+		/* Back button (row 9 = index 0x27) ignores Left/Right, but responds to A */
+		for (int i = 0; i < 7; i++) GUI_3DS_MenuInput(0, 1, false);
+		GUI_3DS_MenuInput(-1, 0, false);
+		assert(GUI_3DS_TakeDialogEvent(&sw[0]) == 0);
+		GUI_3DS_MenuInput(1, 0, false);
+		assert(GUI_3DS_TakeDialogEvent(&sw[0]) == 0);
+		GUI_3DS_MenuInput(0, 0, true);
+		assert(GUI_3DS_TakeDialogEvent(&sw[0]) == (0x8000 | 0x27));
+		/* Cancelling a 10-row Settings dialog must not overflow or pick an out-of-range item. */
+		assert(GUI_3DS_CancelMenu());
+		assert(GUI_3DS_TakeDialogEvent(&sw[0]) == (0x8000 | 0x27));
+		GUI_3DS_SetWindow(NULL);
+		g_widgetLinkedListTail = NULL;
 	}
 
 	GUI_3DS_Uninit();

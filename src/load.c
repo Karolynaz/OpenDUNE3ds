@@ -20,7 +20,10 @@
 #include "os/error.h"
 #include "saveload/saveload.h"
 #ifdef __3DS__
+#include "gfx.h"
 #include "save.h"
+#include "balance_3ds.h"
+#include "unit_3ds.h"
 #endif
 #include "sprites.h"
 #include "string.h"
@@ -101,6 +104,9 @@ static bool Load_Main(FILE *fp)
 
 	/* Load the 'INFO' chunk'. It has to be the first chunk loaded */
 	if (!Info_Load(fp, length)) return false;
+#ifdef __3DS__
+	Balance_Init();
+#endif
 
 	/* Rewind, and read other chunks */
 	fseek(fp, position, SEEK_SET);
@@ -117,6 +123,9 @@ static bool Load_Main(FILE *fp)
 			case CC_BLDG: if (!Structure_Load(fp, length)) return false; break;
 			case CC_TEAM: if (!Team_Load     (fp, length)) return false; break;
 			case CC_ODUN: if (!UnitNew_Load  (fp, length)) return false; break;
+#ifdef __3DS__
+			case CC_D3DS: if (!Balance_Load  (fp, length)) return false; break;
+#endif
 
 			default:
 				Error("Unknown chunk in savegame: %c%c%c%c (length: %d). Skipped.\n", header, header >> 8, header >> 16, header >> 24, length);
@@ -228,6 +237,12 @@ bool SaveGame_LoadFile(char *filename)
 	}
 #endif
 
+#ifdef __3DS__
+	const uint16 prevSelectionType = g_selectionType;
+	GFX_ClearBlock(SCREEN_0);
+	g_selectionType = SELECTIONTYPE_MENTAT;
+#endif
+
 	Sound_Output_Feedback(0xFFFE);
 	Game_Init();
 	Sprites_LoadTiles();
@@ -242,11 +257,13 @@ bool SaveGame_LoadFile(char *filename)
 	free(data);
 	if (!res) {
 		g_gameMode = oldMode;
+		g_selectionType = prevSelectionType;
 		if (restore != NULL) {
 			Game_Init();
 			g_validateStrictIfZero++;
 			bool restored = Load_Main(restore);
 			g_validateStrictIfZero--;
+			g_selectionType = prevSelectionType;
 			if (restored) Game_Prepare();
 			else Error("Could not restore the running mission.\n");
 		}
@@ -259,6 +276,24 @@ bool SaveGame_LoadFile(char *filename)
 		Error("Error while loading savegame '%s'.\n", filename);
 		return false;
 	}
+
+#ifdef __3DS__
+	g_fremenTargetMode = false;
+	Balance_WallDragCancel();
+	if (g_selectionTypeNew == SELECTIONTYPE_TARGET && g_unitActive == NULL && g_unitHouseMissile == NULL) {
+		g_selectionTypeNew = (g_unitSelected != NULL) ? SELECTIONTYPE_UNIT : SELECTIONTYPE_STRUCTURE;
+	}
+	if (g_selectionTypeNew == SELECTIONTYPE_PLACE && (g_structureActive == NULL || g_structureActiveType >= STRUCTURE_MAX)) {
+		g_selectionTypeNew = SELECTIONTYPE_STRUCTURE;
+	}
+	if (g_unitSelected != NULL && g_unitSelected->o.flags.s.allocated && !g_unitSelected->o.flags.s.isNotOnMap) {
+		g_selectedUnits[0] = g_unitSelected;
+		g_selectedUnitsCount = 1;
+	} else {
+		g_unitSelected = NULL;
+		g_selectedUnitsCount = 0;
+	}
+#endif
 
 	if (g_gameMode != GM_RESTART) Game_Prepare();
 

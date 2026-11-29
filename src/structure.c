@@ -17,6 +17,8 @@
 #include "gui/gui.h"
 #ifdef __3DS__
 #include "gui/gui_3ds.h"
+#include "unit_3ds.h"
+#include "balance_3ds.h"
 #endif
 #include "gui/widget.h"
 #include "house.h"
@@ -38,6 +40,8 @@
 #include "unit.h"
 #ifdef __3DS__
 #include "gui/gui_3ds.h"
+#include "unit_3ds.h"
+#include "balance_3ds.h"
 #endif
 
 
@@ -110,7 +114,13 @@ void GameLoop_Structure(void)
 		g_scriptCurrentTeam      = NULL;
 
 		if (tickPalace && s->o.type == STRUCTURE_PALACE) {
-			if (s->countDown != 0) {
+			bool fremenActive = false;
+#ifdef __3DS__
+			if (hi->specialWeapon == HOUSE_WEAPON_FREMEN && Balance_HasAliveFremen(s->o.houseID)) {
+				fremenActive = true;
+			}
+#endif
+			if (s->countDown != 0 && !fremenActive) {
 				s->countDown--;
 
 				if (s->o.houseID == g_playerHouseID) {
@@ -119,7 +129,7 @@ void GameLoop_Structure(void)
 			}
 
 			/* Check if we have to fire the weapon for the AI immediately */
-			if (s->countDown == 0 && !h->flags.human && h->flags.isAIActive) {
+			if (s->countDown == 0 && !fremenActive && !h->flags.human && h->flags.isAIActive) {
 				Structure_ActivateSpecial(s);
 			}
 		}
@@ -206,7 +216,17 @@ void GameLoop_Structure(void)
 						if (buildSpeed > g_campaignID * 20 + 95) buildSpeed = g_campaignID * 20 + 95;
 					}
 
-					buildCost = oi->buildCredits * 256 / oi->buildTime;
+					{
+						uint16 itemCredits = oi->buildCredits;
+#ifdef __3DS__
+						if (s->o.type != STRUCTURE_CONSTRUCTION_YARD && s->o.type != STRUCTURE_REPAIR) {
+							itemCredits = Balance_GetUnitBuildCredits((uint8)s->objectType, s->o.houseID);
+						} else if (s->o.type == STRUCTURE_REPAIR) {
+							itemCredits = Balance_GetUnitBuildCredits(Unit_Get_ByIndex(s->o.linkedID)->o.type, s->o.houseID);
+						}
+#endif
+						buildCost = itemCredits * 256 / oi->buildTime;
+					}
 
 					if (buildSpeed < 256) {
 						buildCost = buildSpeed * buildCost / 256;
@@ -622,6 +642,9 @@ bool Structure_Place(Structure *s, uint16 position)
 		h = House_Get_ByIndex(s->o.houseID);
 		h->structuresBuilt = Structure_GetStructuresBuilt(h);
 	}
+#ifdef __3DS__
+	Balance_OnStructurePlaced(s);
+#endif
 
 	return true;
 }
@@ -779,6 +802,14 @@ int16 Structure_IsValidBuildLocation(uint16 position, StructureType type)
 					isValid = false;
 					break;
 				}
+			} else if (type == STRUCTURE_CONSTRUCTION_YARD && Balance_IsEnabled()) {
+				/* MCV / Construction Yard can deploy on any rocky patch without extra conditions */
+				if (lst != LST_ENTIRELY_ROCK && lst != LST_MOSTLY_ROCK && lst != LST_PARTIAL_ROCK &&
+				    lst != LST_CONCRETE_SLAB && lst != LST_DESTROYED_WALL && g_validateStrictIfZero == 0) {
+					isValid = false;
+					break;
+				}
+				if (lst != LST_CONCRETE_SLAB) neededSlabs++;
 			} else {
 				if (!g_table_landscapeInfo[lst].isValidForStructure && g_validateStrictIfZero == 0) {
 					isValid = false;
@@ -862,7 +893,7 @@ void Structure_ActivateSpecial(Structure *s)
 
 #ifdef __3DS__
 			if (!h->flags.human) {
-				s->countDown = g_table_houseInfo[s->o.houseID].specialCountDown;
+				s->countDown = Balance_GetSpecialCountDown(s->o.houseID);
 			}
 #else
 			s->countDown = g_table_houseInfo[s->o.houseID].specialCountDown;
@@ -909,36 +940,75 @@ void Structure_ActivateSpecial(Structure *s)
 		} break;
 
 		case HOUSE_WEAPON_FREMEN: {
-			uint16 location;
-			uint16 i;
+#ifdef __3DS__
+			if (Balance_IsEnabled()) {
+				if (Balance_HasAliveFremen(s->o.houseID)) return;
 
-			/* Find a random location to appear */
-			location = Map_FindLocationTile(4, HOUSE_INVALID);
-
-			for (i = 0; i < 5; i++) {
-				Unit *u;
-				tile32 position;
-				uint16 orientation;
-				uint16 unitType;
-
-				Tools_Random_256();
-
-				position = Tile_UnpackTile(location);
-				position = Tile_MoveByRandom(position, 32, true);
-
-				orientation = Tools_RandomLCG_Range(0, 3);
-				unitType = (orientation == 1) ? UNIT_TROOPER : UNIT_TROOPERS;
-
-				g_validateStrictIfZero++;
-				u = Unit_Create(UNIT_INDEX_INVALID, (uint8)unitType, HOUSE_FREMEN, position, (int8)orientation);
-				g_validateStrictIfZero--;
-
-				if (u == NULL) continue;
-
-				Unit_SetAction(u, ACTION_HUNT);
+				if (h->flags.human) {
+					g_fremenTargetMode = true;
+					g_unitActive = NULL;
+					g_activeAction = 0xFFFF;
+					GUI_ChangeSelectionType(SELECTIONTYPE_TARGET);
+					GUI_DisplayText("%s", 2, GUI_3DS_IsLithuanian() ?
+						"Pasirinkite atidengtą vietą Fremenams." :
+						"Select unveiled tile for Fremen drop.");
+					break;
+				} else {
+					/* AI Atreides drops Fremen near an enemy structure or random map location */
+					uint16 targetTile = Map_FindLocationTile(4, HOUSE_INVALID);
+					PoolFindStruct ffind;
+					ffind.houseID = HOUSE_INVALID;
+					ffind.type    = 0xFFFF;
+					ffind.index   = 0xFFFF;
+					while (true) {
+						Structure *sf = Structure_Find(&ffind);
+						if (sf == NULL) break;
+						if (sf->o.type == STRUCTURE_SLAB_1x1 || sf->o.type == STRUCTURE_SLAB_2x2 || sf->o.type == STRUCTURE_WALL) continue;
+						if (House_AreAllied(s->o.houseID, sf->o.houseID)) continue;
+						targetTile = Tile_PackTile(sf->o.position);
+						break;
+					}
+					Balance_LaunchFremenDrop(s->o.houseID, targetTile);
+					break;
+				}
 			}
+#endif
+			{
+				uint16 location;
+				uint16 i;
 
-			s->countDown = g_table_houseInfo[s->o.houseID].specialCountDown;
+				/* Find a random location to appear */
+				location = Map_FindLocationTile(4, HOUSE_INVALID);
+
+				for (i = 0; i < 5; i++) {
+					Unit *u;
+					tile32 position;
+					uint16 orientation;
+					uint16 unitType;
+
+					Tools_Random_256();
+
+					position = Tile_UnpackTile(location);
+					position = Tile_MoveByRandom(position, 32, true);
+
+					orientation = Tools_RandomLCG_Range(0, 3);
+					unitType = (orientation == 1) ? UNIT_TROOPER : UNIT_TROOPERS;
+
+					g_validateStrictIfZero++;
+					u = Unit_Create(UNIT_INDEX_INVALID, (uint8)unitType, HOUSE_FREMEN, position, (int8)orientation);
+					g_validateStrictIfZero--;
+
+					if (u == NULL) continue;
+
+					Unit_SetAction(u, ACTION_HUNT);
+				}
+
+#ifdef __3DS__
+				s->countDown = Balance_GetSpecialCountDown(s->o.houseID);
+#else
+				s->countDown = g_table_houseInfo[s->o.houseID].specialCountDown;
+#endif
+			}
 		} break;
 
 		case HOUSE_WEAPON_SABOTEUR: {
@@ -960,9 +1030,33 @@ void Structure_ActivateSpecial(Structure *s)
 
 			if (u == NULL) return;
 
+#ifdef __3DS__
+			if (Balance_IsEnabled()) {
+				if (u->o.index < UNIT_INDEX_MAX) {
+					g_unitExt[u->o.index].isStealthed = 1;
+					g_unitExt[u->o.index].stealthDetectedMask = (uint8)(1u << s->o.houseID);
+				}
+				if (h->flags.human) {
+					Unit_SetAction(u, ACTION_STOP);
+					Unit_3DS_SelectSingle(u);
+					GUI_DisplayText("%s", 2, GUI_3DS_IsLithuanian() ?
+						"Diversantas paruoštas! Valdykite jį." :
+						"Saboteur ready! Full player control.");
+				} else {
+					Unit_SetAction(u, ACTION_SABOTAGE);
+				}
+			} else {
+				Unit_SetAction(u, ACTION_SABOTAGE);
+			}
+#else
 			Unit_SetAction(u, ACTION_SABOTAGE);
+#endif
 
+#ifdef __3DS__
+			s->countDown = Balance_GetSpecialCountDown(s->o.houseID);
+#else
 			s->countDown = g_table_houseInfo[s->o.houseID].specialCountDown;
+#endif
 		} break;
 
 		default: break;
@@ -995,7 +1089,13 @@ void Structure_RemoveFog(Structure *s)
 		position.y += 256 * (g_table_structure_layoutSize[si->layout].height - 1) / 2;
 	}
 
-	Tile_RemoveFogInRadius(position, si->o.fogUncoverRadius);
+	{
+		uint16 sight = si->o.fogUncoverRadius;
+#ifdef __3DS__
+		sight = Balance_AdjustSightRadius(sight, s->o.houseID);
+#endif
+		Tile_RemoveFogInRadius(position, sight);
+	}
 }
 
 /**
@@ -1444,17 +1544,24 @@ void Structure_CancelBuild(Structure *s)
 
 	if (s == NULL || s->o.linkedID == 0xFF) return;
 
+	uint16 refundCredits = oi->buildCredits;
 	if (s->o.type == STRUCTURE_CONSTRUCTION_YARD) {
 		Structure *s2 = Structure_Get_ByIndex(s->o.linkedID);
 		oi = &g_table_structureInfo[s2->o.type].o;
+		refundCredits = oi->buildCredits;
 		Structure_Free(s2);
 	} else {
 		Unit *u = Unit_Get_ByIndex(s->o.linkedID);
 		oi = &g_table_unitInfo[u->o.type].o;
+#ifdef __3DS__
+		refundCredits = Balance_GetUnitBuildCredits(u->o.type, s->o.houseID);
+#else
+		refundCredits = oi->buildCredits;
+#endif
 		Unit_Free(u);
 	}
 
-	House_Get_ByIndex(s->o.houseID)->credits += ((oi->buildTime - (s->countDown >> 8)) * 256 / oi->buildTime) * oi->buildCredits / 256;
+	House_Get_ByIndex(s->o.houseID)->credits += ((oi->buildTime - (s->countDown >> 8)) * 256 / oi->buildTime) * refundCredits / 256;
 
 	s->o.flags.s.onHold = false;
 	s->countDown = 0;
@@ -1665,7 +1772,11 @@ bool Structure_BuildObject(Structure *s, uint16 objectType)
 
 					g_structureIndex = s->o.index;
 
+#ifdef __3DS__
+					if (h->starportTimeLeft == 0) h->starportTimeLeft = Balance_GetStarportDeliveryTime(h->index);
+#else
 					if (h->starportTimeLeft == 0) h->starportTimeLeft = g_table_houseInfo[h->index].starportDeliveryTime;
+#endif
 
 					u->o.linkedID = h->starportLinkedID & 0xFF;
 					h->starportLinkedID = u->o.index;
@@ -1711,6 +1822,23 @@ bool Structure_BuildObject(Structure *s, uint16 objectType)
 	if (o != NULL) {
 		s->o.linkedID = o->index & 0xFF;
 		s->objectType = objectType;
+#ifdef __3DS__
+		/* Concrete slabs build instantaneously when Enhanced Balance is enabled and house has credits */
+		if (Balance_IsEnabled() && s->o.type == STRUCTURE_CONSTRUCTION_YARD &&
+		    (objectType == STRUCTURE_SLAB_1x1 || objectType == STRUCTURE_SLAB_2x2)) {
+			House *hSlab = House_Get_ByIndex(s->o.houseID);
+			if (hSlab != NULL && hSlab->credits >= oi->buildCredits) {
+				hSlab->credits -= oi->buildCredits;
+				s->countDown = 0;
+				s->buildCostRemainder = 0;
+				Structure_SetState(s, STRUCTURE_STATE_READY);
+				if (s->o.houseID == g_playerHouseID) {
+					g_3dsRequestedStartPlacement = s;
+				}
+				return true;
+			}
+		}
+#endif
 		s->countDown = oi->buildTime << 8;
 
 		Structure_SetState(s, STRUCTURE_STATE_BUSY);

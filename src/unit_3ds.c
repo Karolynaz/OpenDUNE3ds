@@ -5,6 +5,7 @@
 #include "types.h"
 #include "os/math.h"
 #include "unit_3ds.h"
+#include "balance_3ds.h"
 #include "audio/sound.h"
 #include "gui/gui.h"
 #include "gui/widget.h"
@@ -225,6 +226,7 @@ void Unit_3DS_ExecuteUnitAction(ActionType action)
 		return;
 	}
 
+	bool startedDevastatorFuse = false;
 	for (uint16 i = 0; i < g_selectedUnitsCount; i++) {
 		Unit *u = g_selectedUnits[i];
 		if (u == NULL || !u->o.flags.s.allocated || u->o.flags.s.isNotOnMap || u->o.houseID != g_playerHouseID) continue;
@@ -236,6 +238,17 @@ void Unit_3DS_ExecuteUnitAction(ActionType action)
 		}
 		if (!supported) continue;
 
+		/* Devastator 5-second self-destruct countdown: keep unit controllable */
+		if (action == ACTION_DESTRUCT && u->o.type == UNIT_DEVASTATOR) {
+			if (Balance_StartDevastatorFuse(u)) {
+				startedDevastatorFuse = true;
+				continue;
+			}
+		}
+
+		Balance_ClearAttackMove(u);
+		if (u->o.index < UNIT_INDEX_MAX) g_unitExt[u->o.index].repairRequested = 0;
+
 		Object_Script_Variable4_Clear(&u->o);
 		u->targetAttack = 0;
 		u->targetMove   = 0;
@@ -246,7 +259,7 @@ void Unit_3DS_ExecuteUnitAction(ActionType action)
 	const UnitInfo *ui = &g_table_unitInfo[g_unitSelected->o.type];
 	Sound_StartSound(ui->movementType == MOVEMENT_FOOT ? 18 : 19);
 
-	if (action == ACTION_DESTRUCT || action == ACTION_DEPLOY) {
+	if ((action == ACTION_DESTRUCT && !startedDevastatorFuse) || action == ACTION_DEPLOY) {
 		Unit_3DS_ClearSelection();
 	}
 }
@@ -255,6 +268,8 @@ void Unit_3DS_AddUnitToSelection(Unit *u)
 {
 	if (u == NULL || !u->o.flags.s.allocated || u->o.flags.s.isNotOnMap) return;
 	if (u->o.houseID != g_playerHouseID) return;
+	/* Autonomous aircraft (Ornithopter, Carryall, Frigate) are AI-controlled and not player-selectable. */
+	if (u->o.type < UNIT_MAX && g_table_unitInfo[u->o.type].movementType == MOVEMENT_WINGER) return;
 
 	for (uint16 i = 0; i < g_selectedUnitsCount; i++) {
 		if (g_selectedUnits[i] == u) return; /* Already in list */
@@ -363,7 +378,7 @@ static bool Unit_3DS_IsUnitVisibleOnScreen(const Unit *u)
 	if (u->o.houseID != g_playerHouseID || u->o.type >= UNIT_MAX) return false;
 
 	const UnitInfo *ui = &g_table_unitInfo[u->o.type];
-	if (!ui->flags.isNormalUnit || ui->flags.isBullet) return false;
+	if (!ui->flags.isNormalUnit || ui->flags.isBullet || ui->movementType == MOVEMENT_WINGER) return false;
 	if (!g_debugScenario && !g_map[Tile_PackTile(u->o.position)].isUnveiled) return false;
 
 	/* The renderer centers sprites on their map positions. Include partial
@@ -524,6 +539,53 @@ bool Unit_3DS_PlaceActiveStructure(void)
 		placed->o.type != STRUCTURE_SLAB_1x1 && placed->o.type != STRUCTURE_SLAB_2x2 &&
 		placed->o.type != STRUCTURE_WALL;
 	uint16 position = g_selectionPosition;
+
+	/* Concrete Walls: two-step drag placement up to 5 tiles in any cardinal direction for the same cost */
+	if (Balance_IsEnabled() && placed->o.type == STRUCTURE_WALL) {
+		if (!g_wallDrag.active) {
+			if (position != 0xFFFF && Structure_IsValidBuildLocation(position, STRUCTURE_WALL) != 0) {
+				g_wallDrag.active = 1;
+				g_wallDrag.startTile = position;
+				g_wallDrag.endTile = position;
+				Sound_StartSound(3);
+				return true;
+			}
+			Sound_StartSound(24);
+			return false;
+		} else {
+			uint16 wallTiles[5];
+			Balance_WallDragUpdate(position);
+			int wallCount = Balance_WallDragGetTiles(wallTiles);
+			if (wallCount > 0 && Structure_Place(placed, wallTiles[0])) {
+				for (int wi = 1; wi < wallCount; wi++) {
+					uint16 wp = wallTiles[wi];
+					if (Structure_IsValidBuildLocation(wp, STRUCTURE_WALL) == 0) continue;
+					Tile *wt = &g_map[wp];
+					wt->groundTileID = g_wallTileID + 1;
+					wt->houseID = g_playerHouseID;
+					g_mapTileID[wp] |= 0x8000;
+					Tile_RemoveFogInRadius(Tile_UnpackTile(wp), 1);
+					if (Map_IsPositionUnveiled(wp)) wt->overlayTileID = 0;
+					Structure_ConnectWall(wp, true);
+					Map_UpdateMinimapPosition(wp, true);
+				}
+				Balance_WallDragCancel();
+				Voice_Play(20);
+				Structure *yard = Structure_Get_ByPackedTile(g_structureActivePosition);
+				if (yard != NULL && yard->objectType < STRUCTURE_MAX && (Structure_GetBuildable(yard) & (1u << yard->objectType)) == 0) Structure_BuildObject(yard, 0xFFFE);
+				g_selectionState = 0;
+				g_structureActive = NULL;
+				g_structureActiveType = 0xFFFF;
+				GUI_ChangeSelectionType(SELECTIONTYPE_STRUCTURE);
+				if (yard != NULL) Unit_3DS_SelectStructure(yard);
+				return true;
+			}
+			Balance_WallDragCancel();
+			Sound_StartSound(24);
+			return false;
+		}
+	}
+
 	if (firstBuilding && position != 0xFFFF && Structure_IsValidBuildLocation(position, placed->o.type) < 0) {
 		GUI_DisplayHint(concreteHint, g_table_structureInfo[placed->o.type].o.spriteID);
 	}
@@ -579,6 +641,11 @@ bool Unit_3DS_PlaceActiveStructure(void)
 void Unit_3DS_CancelPlacement(void)
 {
 	if (g_selectionType != SELECTIONTYPE_PLACE) return;
+	if (g_wallDrag.active) {
+		Balance_WallDragCancel();
+		Sound_StartSound(3);
+		return;
+	}
 
 	GUI_Widget_Cancel_Click(NULL);
 }
@@ -653,7 +720,15 @@ static void Unit_3DS_HandleUnitClick(Unit *targetUnit)
 
 void Unit_3DS_SmartAction(uint16 packedTile)
 {
+	if (g_fremenTargetMode) {
+		Unit_3DS_IssueCommand(ACTION_MOVE, packedTile);
+		return;
+	}
+
 	Unit *targetUnit = Unit_Get_ByPackedTile(packedTile);
+	if (targetUnit != NULL && targetUnit->o.houseID != g_playerHouseID && !Balance_IsUnitVisibleToHouse(targetUnit, g_playerHouseID)) {
+		targetUnit = NULL;
+	}
 	Structure *targetStructure = Structure_Get_ByPackedTile(packedTile);
 	bool hasUnitsSelected = (g_selectedUnitsCount > 0 && g_unitSelected != NULL);
 
@@ -728,14 +803,22 @@ void Unit_3DS_SmartAction(uint16 packedTile)
 	/* B. If clicking on an enemy unit */
 	if (targetUnit != NULL && targetUnit->o.houseID != g_playerHouseID &&
 	    (targetUnit->o.seenByHouses & (1 << g_playerHouseID))) {
-		Unit_3DS_IssueCommand(ACTION_ATTACK, packedTile);
+		if (g_unitSelected != NULL && g_unitSelected->o.type == UNIT_SABOTEUR) {
+			Unit_3DS_IssueCommand(ACTION_SABOTAGE, packedTile);
+		} else {
+			Unit_3DS_IssueCommand(ACTION_ATTACK, packedTile);
+		}
 		return;
 	}
 
 	/* C. If clicking on an enemy building */
 	if (targetStructure != NULL && targetStructure->o.houseID != g_playerHouseID &&
 	    (targetStructure->o.seenByHouses & (1 << g_playerHouseID))) {
-		Unit_3DS_IssueCommand(ACTION_ATTACK, packedTile);
+		if (g_unitSelected != NULL && g_unitSelected->o.type == UNIT_SABOTEUR) {
+			Unit_3DS_IssueCommand(ACTION_SABOTAGE, packedTile);
+		} else {
+			Unit_3DS_IssueCommand(ACTION_ATTACK, packedTile);
+		}
 		return;
 	}
 
@@ -772,6 +855,7 @@ void Unit_3DS_SmartAction(uint16 packedTile)
 
 void Unit_3DS_CancelTarget(void)
 {
+	g_fremenTargetMode = false;
 	if (g_unitHouseMissile != NULL && g_unitHouseMissile->o.houseID == g_playerHouseID) {
 		Unit *missile = g_unitHouseMissile;
 		g_unitHouseMissile = NULL;
@@ -786,6 +870,16 @@ void Unit_3DS_CancelTarget(void)
 
 void Unit_3DS_IssueCommand(ActionType action, uint16 packedTile)
 {
+	if (g_fremenTargetMode) {
+		if (Balance_LaunchFremenDrop(g_playerHouseID, packedTile)) {
+			g_fremenTargetMode = false;
+			g_unitActive = NULL;
+			g_activeAction = 0xFFFF;
+			GUI_ChangeSelectionType(g_unitSelected != NULL ? SELECTIONTYPE_UNIT : SELECTIONTYPE_STRUCTURE);
+		}
+		return;
+	}
+
 	if (g_unitHouseMissile != NULL) {
 		Unit_LaunchHouseMissile(packedTile);
 		return;
@@ -835,10 +929,32 @@ void Unit_3DS_IssueCommand(ActionType action, uint16 packedTile)
 			ty = clamp(ty, bounds->minY, bounds->minY + bounds->sizeY - 1);
 
 			uint16 destTile = Tile_PackXY((uint16)tx, (uint16)ty);
+			if (u->o.index < UNIT_INDEX_MAX) g_unitExt[u->o.index].repairRequested = 0;
+			if (!destinationStructure && Balance_CanAttackMove(u)) {
+				Balance_SetAttackMove(u, destTile);
+			} else {
+				Balance_ClearAttackMove(u);
+			}
 			Unit_SetDestination(u, Tools_Index_Encode(destTile, IT_TILE));
-		} else if (action == ACTION_HARVEST || action == ACTION_RETURN || action == ACTION_SABOTAGE) {
+		} else if (action == ACTION_SABOTAGE) {
+			Balance_ClearAttackMove(u);
+			if (u->o.index < UNIT_INDEX_MAX) g_unitExt[u->o.index].repairRequested = 0;
+			Structure *st = Structure_Get_ByPackedTile(packedTile);
+			Unit *tu = Unit_Get_ByPackedTile(packedTile);
+			if (st != NULL && st->o.houseID != g_playerHouseID) {
+				u->targetMove = Tools_Index_Encode(st->o.index, IT_STRUCTURE);
+			} else if (tu != NULL && tu != u && tu->o.houseID != g_playerHouseID) {
+				u->targetMove = Tools_Index_Encode(tu->o.index, IT_UNIT);
+			} else {
+				u->targetMove = Tools_Index_Encode(packedTile, IT_TILE);
+			}
+		} else if (action == ACTION_HARVEST || action == ACTION_RETURN) {
+			Balance_ClearAttackMove(u);
+			if (u->o.index < UNIT_INDEX_MAX) g_unitExt[u->o.index].repairRequested = 0;
 			u->targetMove = Tools_Index_Encode(packedTile, IT_TILE);
 		} else if (action == ACTION_ATTACK) {
+			Balance_ClearAttackMove(u);
+			if (u->o.index < UNIT_INDEX_MAX) g_unitExt[u->o.index].repairRequested = 0;
 			uint16 targetPos = Unit_FindTargetAround(packedTile);
 			Unit_SetTarget(u, Tools_Index_Encode(targetPos, IT_TILE));
 			Unit *target = Tools_Index_GetUnit(u->targetAttack);

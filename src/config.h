@@ -33,6 +33,7 @@ typedef struct GameCfg {
 	uint16 autoScroll;                 /*!< 0:Off, 1:On. */
 	uint16 cursorSpeed;                /*!< 0:Slowest, 1:Slow, 2:Normal, 3:Fast, 4:Fastest. */
 	uint16 scrollSpeed;                /*!< 0:Slowest, 1:Slow, 2:Normal, 3:Fast, 4:Fastest. */
+	uint16 enhancedBalance;            /*!< 0:Classic, 1:Enhanced (Phases 1-4 balance & QoL). */
 } GameCfg;
 
 extern GameCfg g_gameConfig;

@@ -11,6 +11,11 @@
 #include <nds.h>
 #include <calico/nds/arm9/sound.h>
 #include <calico/system/tick.h>
+#define DSI_ITCM_CODE ITCM_CODE
+#define DSI_DTCM_BSS  DTCM_BSS
+#else
+#define DSI_ITCM_CODE
+#define DSI_DTCM_BSS
 #endif
 
 #include <stdint.h>
@@ -93,12 +98,12 @@ static const uint32 s_semiRatio16[13] = {
 	131072u
 };
 
-/* 512-byte G.711 u-law -> signed 16-bit PCM lookup table (stays hot in ARM9 D-cache). */
-static int16 s_ulawTable[256];
+/* 512-byte G.711 u-law -> signed 16-bit PCM lookup table (stays hot in ARM9 DTCM). */
+static DSI_DTCM_BSS int16 s_ulawTable[256];
 static bool s_ulawBuilt = false;
 
 static bool s_midiInit = false;
-static SynthVoice s_voices[MAX_SYNTH_VOICES];
+static DSI_DTCM_BSS SynthVoice s_voices[MAX_SYNTH_VOICES];
 static MidiChanState s_ch[NUM_MIDI_CHANNELS];
 static uint32 s_ageCounter = 0;
 static uint32 s_mpuSamplesLeft = DSI_MPU_BASE_SAMPLES;
@@ -366,7 +371,7 @@ static void StepVoiceEnvelope(SynthVoice *v)
 
 /* Render `count` samples (1..MIX_BLOCK_SAMPLES) of all active voices into `out16`.
  * Zero software divisions and branch-free inner loop on the 99.5% non-wrapping fast path. */
-static void RenderVoicesSubBlock(int16 *out16, unsigned count)
+static DSI_ITCM_CODE void RenderVoicesSubBlock(int16 *out16, unsigned count)
 {
 	int32 acc[MIX_BLOCK_SAMPLES];
 	memset(acc, 0, count * sizeof(int32));
@@ -489,7 +494,7 @@ static void RenderVoicesSubBlock(int16 *out16, unsigned count)
 }
 
 /* Render one exact 64-sample block while firing MPU_Interrupt() at exact 120.00 Hz boundaries. */
-void midi_dsi_render_block64(int16 *out64)
+DSI_ITCM_CODE void midi_dsi_render_block64(int16 *out64)
 {
 	/* Step all voice ADSR envelopes once per 64-sample block (matches exporter dt = 64/16364.25s) */
 	for (int i = 0; i < MAX_SYNTH_VOICES; i++) {

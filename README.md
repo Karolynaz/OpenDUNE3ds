@@ -68,6 +68,10 @@ Classic Dune II required selecting and moving units one by one. This port keeps 
   - Tap **`SELECT`** from anywhere on the map to jump straight to your Construction Yard (and tap again to open its build menu).
   - Tap **`Y`** on a factory or Construction Yard to quick-build or place finished structures, or on a charged Palace to launch your House superweapon without accidental auto-fire.
   - Click any visible **enemy unit or structure** to inspect its damage bar on the bottom screen.
+- **Optional Enhanced Balance & Realism Mode (`Settings -> Balance: Enhanced / Classic`)**
+  - **Tactical Combat & Realism:** Attack-Move orders, Rock terrain cover (`-25%` damage & `45%` crush dodge), distinct Rock-Paper-Scissors roles across Infantry, Rocket Troopers (`>2` tile rockets / close-range SMG), Light Vehicles, Tanks, and `min-range 3` Launchers, plus subtle House perks.
+  - **Superweapons, Stealth & Air:** Dual-perspective stealth (semi-transparent to owner, moving shimmer to enemy; turrets & nearby units reveal), Atreides Fremen (3 stealthed rocket squads + 1 indestructible 10s Sandworm Thumper per wave), Ordos Saboteur safe Move vs target-detonation + Outpost radar blackout/reveal, Harkonnen accurate Death Hand & 5s Devastator fuse, and Ornithopters with 6 rockets & High Tech Factory rearming.
+  - **Economy & Base QoL:** Smart Harvester danger avoidance, manual Carryall dispatch/repair button, one-time Sandworm warning & emergency Harvester loan, instant Concrete Slabs, `2000`-credit Silos, cheaper Starport, `550`-credit MCV deployable on bare rock, 5-tile Wall line drag, and a full in-game **Mentat** changelog—100% optional and toggleable back to original 1992 `Classic` rules anytime.
 - **Hand-Crafted Dual-Screen UI & Polish**
   - Full-screen **400 × 240** battlefield up top and a dedicated **320 × 240** tactical dashboard below with a **touch-draggable minimap** and live power/credit indicators.
   - Redesigned **CHOAM Construction Yard, Factory, and Starport** screens, centered **Settings / Options / Save & Load** dialogs, and improved **Mentat** help pages.
@@ -164,7 +168,7 @@ make -f Makefile.3ds -j4
 make -f Makefile.dsi -j4
 ```
 
-To run the host regression test suite (7 suites compiled with AddressSanitizer and UndefinedBehaviorSanitizer covering UI composition, MIDI synthesis, speech queue, unit lifecycle/selection, SD/ROMFS paths, native keyboard/saves, and harvester economy):
+To run the host regression test suite (8 suites compiled with AddressSanitizer and UndefinedBehaviorSanitizer covering UI composition, MIDI synthesis, speech queue, unit lifecycle/selection, SD/ROMFS paths, native keyboard/saves, harvester economy, and enhanced balance):
 
 ```bash
 bash scripts/test_3ds.sh
@@ -178,7 +182,7 @@ bash scripts/test_3ds.sh
 
 Work on bringing classic Dune II to Nintendo handhelds continues:
 
-1. **Gameplay Rebalancing** — Polishing classic Dune II campaign pacing and unit/structure balance so late-game battles feel even sharper and more rewarding.
+1. **Campaign & AI Balance Tuning** — Continuing to fine-tune campaign pacing and tactical Enhanced Balance presets based on real console playtesting (now available alongside original Classic mode).
 2. **More Quality-of-Life Improvements** — Continuing to refine controls, production workflows, and handheld UI conveniences on both 3DS and DSi based on real console playtesting.
 3. **Further DSi & 3DS Polish** — Continued performance tuning, visual polish, and bug fixes across both handheld ports.
 

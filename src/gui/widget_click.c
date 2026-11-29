@@ -8,6 +8,7 @@
 #ifdef __3DS__
 #include <time.h>
 #include "gui_3ds.h"
+#include "../balance_3ds.h"
 #endif
 #include "../os/endian.h"
 #include "../os/math.h"
@@ -527,7 +528,7 @@ static void GUI_Window_Create(WindowDesc *desc)
 	}
 
 	if (s_savegameCountOnDisk >= 5 && desc->addArrows) {
-		Widget *w = &g_table_windowWidgets[9];
+		Widget *w = &g_table_windowWidgets[10];
 
 		w->drawParameterNormal.sprite   = g_sprites[59];
 		w->drawParameterSelected.sprite = g_sprites[60];
@@ -541,7 +542,7 @@ static void GUI_Window_Create(WindowDesc *desc)
 
 		g_widgetLinkedListTail = GUI_Widget_Link(g_widgetLinkedListTail, w);
 
-		w = &g_table_windowWidgets[10];
+		w = &g_table_windowWidgets[11];
 
 		w->drawParameterNormal.sprite   = g_sprites[61];
 		w->drawParameterSelected.sprite = g_sprites[62];
@@ -605,6 +606,11 @@ void GUI_Widget_GameControls_Click(Widget *w)
 
 		if ((key & 0x8000) != 0) {
 			bool refreshAll = false;
+#ifdef __3DS__
+			int step = GUI_3DS_TakeDialogAdjustDir();
+#else
+			int step = 1;
+#endif
 			w = GUI_Widget_Get_ByIndex(w2, key & 0x7FFF);
 
 			switch ((key & 0x7FFF) - 0x1E) {
@@ -619,15 +625,15 @@ void GUI_Widget_GameControls_Click(Widget *w)
 					break;
 
 				case 2:
-					if (++g_gameConfig.gameSpeed >= 5) g_gameConfig.gameSpeed = 0;
+					g_gameConfig.gameSpeed = (uint16)((g_gameConfig.gameSpeed + 5 + step) % 5);
 					break;
 
 				case 3:
-					if (++g_gameConfig.cursorSpeed >= 5) g_gameConfig.cursorSpeed = 0;
+					g_gameConfig.cursorSpeed = (uint16)((g_gameConfig.cursorSpeed + 5 + step) % 5);
 					break;
 
 				case 4:
-					if (++g_gameConfig.scrollSpeed >= 5) g_gameConfig.scrollSpeed = 0;
+					g_gameConfig.scrollSpeed = (uint16)((g_gameConfig.scrollSpeed + 5 + step) % 5);
 					break;
 
 				case 5:
@@ -639,6 +645,13 @@ void GUI_Widget_GameControls_Click(Widget *w)
 					break;
 
 				case 7:
+					g_gameConfig.enhancedBalance ^= 0x1;
+#ifdef __3DS__
+					Balance_ApplyTables(Balance_IsEnabled());
+#endif
+					break;
+
+				case 8:
 					g_config.language = (g_config.language == LANGUAGE_LITHUANIAN) ? LANGUAGE_ENGLISH : LANGUAGE_LITHUANIAN;
 					Config_Write("dune.cfg", &g_config);
 					String_Uninit();
@@ -646,7 +659,7 @@ void GUI_Widget_GameControls_Click(Widget *w)
 					refreshAll = true;
 					break;
 
-				case 8:
+				case 9:
 					loop = false;
 					break;
 
@@ -722,10 +735,10 @@ static bool GUI_YesNo(uint16 stringID)
 	}
 
 	GUI_Window_RestoreScreen(desc);
+	g_widgetLinkedListTail = NULL;
 #ifdef __3DS__
 	GUI_3DS_SetWindow(NULL);
 #endif
-	g_widgetLinkedListTail = NULL;
 	g_viewport_forceRedraw = true;
 
 	return ret;
@@ -741,6 +754,9 @@ bool GUI_Widget_Options_Click(Widget *w)
 	WindowDesc *desc = &g_optionsWindowDesc;
 	uint16 cursor = g_cursorSpriteID;
 	bool loop;
+#ifdef __3DS__
+	bool loadedGame = false;
+#endif
 
 	g_cursorSpriteID = 0;
 
@@ -773,7 +789,12 @@ bool GUI_Widget_Options_Click(Widget *w)
 
 			switch ((key & 0x7FFF) - 0x1E) {
 				case 0:
-					if (GUI_Widget_SaveLoad_Click(false)) loop = false;
+					if (GUI_Widget_SaveLoad_Click(false)) {
+#ifdef __3DS__
+						loadedGame = true;
+#endif
+						loop = false;
+					}
 					break;
 
 				case 1:
@@ -829,26 +850,38 @@ bool GUI_Widget_Options_Click(Widget *w)
 	}
 
 	g_textDisplayNeedsUpdate = true;
+	g_widgetLinkedListTail = NULL;
 #ifdef __3DS__
 	if (g_gameMode != GM_NORMAL || !g_running) {
 		GFX_ClearBlock(SCREEN_0);
+		g_selectionType = SELECTIONTYPE_MENTAT;
+		g_selectionTypeNew = SELECTIONTYPE_MENTAT;
 	}
 	GUI_3DS_SetWindow(NULL);
 #endif
-	g_widgetLinkedListTail = NULL;
 	g_viewport_forceRedraw = true;
+
+	UnshadeScreen();
 
 #ifdef __3DS__
 	if (g_gameMode == GM_NORMAL && g_running) {
-		Sprites_LoadTiles();
-		GUI_DrawInterfaceAndRadar(SCREEN_0);
+		if (loadedGame) {
+			File_ReadBlockFile("IBM.PAL", g_palette1, 256 * 3);
+			Load_Palette_Mercenaries();
+			GUI_Palette_CreateRemap(g_playerHouseID);
+			Sprites_LoadTiles();
+			g_selectionType = SELECTIONTYPE_MENTAT;
+			GUI_ChangeSelectionType(g_selectionTypeNew);
+			cursor = g_cursorSpriteID;
+		} else {
+			Sprites_LoadTiles();
+			GUI_DrawInterfaceAndRadar(SCREEN_0);
+		}
 	}
 #else
 	Sprites_LoadTiles();
 	GUI_DrawInterfaceAndRadar(SCREEN_0);
 #endif
-
-	UnshadeScreen();
 
 	GUI_Widget_MakeSelected(w, false);
 
@@ -1001,7 +1034,7 @@ static bool GUI_Widget_Savegame_Click(uint16 index)
 	}
 	bool saved = SaveGame_SaveFile(GenerateSavegameFilename(index), description);
 	if (saved) {
-		GUI_3DS_ShowTopToast(GUI_3DS_IsLithuanian() ? "Žaidimas išsaugotas" : "Game Saved", 120);
+		GUI_DisplayText("%s", 2, GUI_3DS_IsLithuanian() ? "Žaidimas išsaugotas." : "Game Saved.");
 	} else {
 		GUI_DisplayModalMessage(GUI_3DS_IsLithuanian() ? "Nepavyko išsaugoti žaidimo." : "Could not save the game.", 0xFFFF);
 	}
@@ -1175,8 +1208,8 @@ bool GUI_Widget_SaveLoad_Click(bool save)
 							break;
 						}
 						GUI_Window_RestoreScreen(desc);
-						GUI_3DS_SetWindow(NULL);
 						g_widgetLinkedListTail = NULL;
+						GUI_3DS_SetWindow(NULL);
 						bool loaded = SaveGame_LoadFile(GenerateSavegameFilename(key));
 						if (!loaded) GUI_DisplayModalMessage(GUI_3DS_IsLithuanian() ? "Nepavyko įkelti žaidimo." : "Could not load the saved game.", 0xFFFF);
 						return loaded;
@@ -1184,8 +1217,8 @@ bool GUI_Widget_SaveLoad_Click(bool save)
 
 					GUI_Window_RestoreScreen(desc);
 					if (GUI_Widget_Savegame_Click(key)) {
-						GUI_3DS_SetWindow(NULL);
 						g_widgetLinkedListTail = NULL;
+						GUI_3DS_SetWindow(NULL);
 						return true;
 					}
 #else
@@ -1220,8 +1253,8 @@ bool GUI_Widget_SaveLoad_Click(bool save)
 
 	GUI_Window_RestoreScreen(desc);
 #ifdef __3DS__
-	GUI_3DS_SetWindow(NULL);
 	g_widgetLinkedListTail = NULL;
+	GUI_3DS_SetWindow(NULL);
 #endif
 
 	return false;

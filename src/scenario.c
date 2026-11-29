@@ -7,6 +7,9 @@
 #include "os/strings.h"
 
 #include "scenario.h"
+#ifdef __3DS__
+#include "balance_3ds.h"
+#endif
 
 #include "file.h"
 #include "house.h"
@@ -477,7 +480,13 @@ static void Scenario_Load_Choam(const char *key, char *settings)
 	unitType = Unit_StringToType(key);
 	if (unitType == UNIT_INVALID) return;
 
-	g_starportAvailable[unitType] = atoi(settings);
+	{
+		int16 avail = (int16)atoi(settings);
+#ifdef __3DS__
+		if (Balance_IsEnabled() && avail > 4) avail = 4;
+#endif
+		g_starportAvailable[unitType] = avail;
+	}
 }
 
 static void Scenario_Load_MapParts(const char *key, void (*ptr)(uint16 packed, Tile *t))

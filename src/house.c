@@ -10,6 +10,9 @@
 
 #include "audio/driver.h"
 #include "audio/sound.h"
+#ifdef __3DS__
+#include "balance_3ds.h"
+#endif
 #include "gfx.h"
 #include "gui/gui.h"
 #include "gui/widget.h"
@@ -88,7 +91,11 @@ void GameLoop_House(void)
 
 	if (s_tickHouseStarportAvailability <= g_timerGame) {
 		tickStarportAvailability = true;
+#ifdef __3DS__
+		s_tickHouseStarportAvailability = g_timerGame + (Balance_IsEnabled() ? 7200 : 1800);
+#else
 		s_tickHouseStarportAvailability = g_timerGame + 1800;
+#endif
 	}
 
 	if (tickMissileCountdown && g_houseMissileCountdown != 0) {
@@ -105,7 +112,11 @@ void GameLoop_House(void)
 		type = Tools_RandomLCG_Range(0, UNIT_MAX - 1);
 
 		/* Increase how many of this unit is available via starport by one */
+#ifdef __3DS__
+		if (g_starportAvailable[type] != 0 && g_starportAvailable[type] < (Balance_IsEnabled() ? 4 : 10)) {
+#else
 		if (g_starportAvailable[type] != 0 && g_starportAvailable[type] < 10) {
+#endif
 			if (g_starportAvailable[type] == -1) {
 				g_starportAvailable[type] = 1;
 			} else {
@@ -253,7 +264,11 @@ void GameLoop_House(void)
 					Sound_Output_Feedback(38);
 				}
 
+#ifdef __3DS__
+				h->starportTimeLeft = (u != NULL) ? Balance_GetStarportDeliveryTime(h->index) : 1;
+#else
 				h->starportTimeLeft = (u != NULL) ? g_table_houseInfo[h->index].starportDeliveryTime : 1;
+#endif
 			}
 		}
 
@@ -299,6 +314,11 @@ static void House_EnsureHarvesterAvailable(uint8 houseID)
 {
 	PoolFindStruct find;
 	Structure *s;
+
+#ifdef __3DS__
+	/* Player uses the 30-second House loan & first-load debt repayment mechanic in Balance_Tick(). */
+	if (Balance_IsEnabled() && houseID == g_playerHouseID) return;
+#endif
 
 	find.houseID = houseID;
 	find.type    = 0xFFFF;
@@ -388,6 +408,9 @@ bool House_UpdateRadarState(House *h)
 		/* Activate radar */
 		if ((h->structuresBuilt & (1 << STRUCTURE_OUTPOST)) != 0 && h->powerProduction >= h->powerUsage) activate = true;
 	}
+#ifdef __3DS__
+	if (Balance_IsRadarBlackedOut(h->index)) activate = false;
+#endif
 
 	if (h->flags.radarActivated == activate) return false;
 

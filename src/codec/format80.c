@@ -5,6 +5,12 @@
 
 #include "../os/error.h"
 #include "format80.h"
+#ifdef __NDS__
+#include <nds/ndstypes.h>
+#define DSI_ITCM_CODE ITCM_CODE
+#else
+#define DSI_ITCM_CODE
+#endif
 
 /**
  * Decode a memory fragment which is encoded with 'format80'.
@@ -13,7 +19,7 @@
  * @param destLength The length of the destination buffer.
  * @return The length of decoded data.
  */
-uint16 Format80_Decode(uint8 *dest, const uint8 *source, uint16 destLength)
+DSI_ITCM_CODE uint16 Format80_Decode(uint8 *dest, const uint8 *source, uint16 destLength)
 {
 	uint8 *start = dest;
 	uint8 *end = dest + destLength;

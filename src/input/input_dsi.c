@@ -20,6 +20,7 @@
 #include "../pool/structure.h"
 #include "../opendune.h"
 #include "../unit_3ds.h"
+#include "../balance_3ds.h"
 #include "../audio/sound.h"
 
 static int s_cursorFractionX, s_cursorFractionY;
@@ -435,7 +436,8 @@ void Input_3DS_Poll(void)
 					if (s->o.linkedID == STRUCTURE_INVALID) {
 						Unit_3DS_BuildStructureObject(s);
 					}
-				} else if (s->o.type == STRUCTURE_PALACE && s->countDown == 0 && g_unitHouseMissile == NULL) {
+				} else if (s->o.type == STRUCTURE_PALACE && s->countDown == 0 && g_unitHouseMissile == NULL && !g_fremenTargetMode &&
+				           !(s->o.houseID < HOUSE_MAX && g_table_houseInfo[s->o.houseID].specialWeapon == HOUSE_WEAPON_FREMEN && Balance_HasAliveFremen(s->o.houseID))) {
 					Structure_ActivateSpecial(s);
 					Sound_StartSound(3);
 				}
@@ -463,6 +465,10 @@ void Input_3DS_Poll(void)
 
 	if (customMenu && (kDown & KEY_X)) GUI_3DS_FactoryUpgrade();
 	if (customMenu && (kDown & KEY_Y)) GUI_3DS_FactoryMinus();
+	if (g_3dsMentatHelpActive && !GUI_3DS_IsMentatButtonsActive()) {
+		if (kDown & KEY_L) g_3dsMentatScroll = -5;
+		if (kDown & KEY_R) g_3dsMentatScroll = 5;
+	}
 
 	/* 4. Touchscreen / Stylus mapped from 256x192 physical to 320x240 logical UI */
 	if (kDown & KEY_TOUCH) {

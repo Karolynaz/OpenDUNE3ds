@@ -37,6 +37,9 @@
 #include "animation.h"
 #include "audio/driver.h"
 #include "audio/sound.h"
+#ifdef __3DS__
+#include "balance_3ds.h"
+#endif
 #include "config.h"
 #include "crashlog/crashlog.h"
 #include "cutscene.h"
@@ -303,7 +306,8 @@ static void GameLoop_LevelEnd(void)
 
 			GUI_DisplayModalMessage(String_Get_ByIndex(STR_YOU_HAVE_SUCCESSFULLY_COMPLETED_YOUR_MISSION), 0xFFFF);
 #ifdef __3DS__
-            GUI_ChangeSelectionType(SELECTIONTYPE_MENTAT);
+			GFX_ClearBlock(SCREEN_0);
+			GUI_ChangeSelectionType(SELECTIONTYPE_MENTAT);
 #endif
 
 			GUI_Mentat_ShowWin();
@@ -345,7 +349,8 @@ static void GameLoop_LevelEnd(void)
 
 			GUI_DisplayModalMessage(String_Get_ByIndex(STR_YOU_HAVE_FAILED_YOUR_MISSION), 0xFFFF);
 #ifdef __3DS__
-            GUI_ChangeSelectionType(SELECTIONTYPE_MENTAT);
+			GFX_ClearBlock(SCREEN_0);
+			GUI_ChangeSelectionType(SELECTIONTYPE_MENTAT);
 #endif
 
 			GUI_Mentat_ShowLose();
@@ -1129,6 +1134,9 @@ static void GameLoop_Main(void)
 
 	Window_WidgetClick_Create();
 	GameOptions_Load();
+#ifdef __3DS__
+	Balance_ApplyTables(Balance_IsEnabled());
+#endif
 	Unit_Init();
 	Team_Init();
 	House_Init();
@@ -1247,6 +1255,12 @@ static void GameLoop_Main(void)
 		if (g_3dsRequestedOptions) {
 			g_3dsRequestedOptions = false;
 			GUI_Widget_Options_Click(NULL);
+			if (!g_running) break;
+			if (g_gameMode != GM_NORMAL) {
+				g_selectionType = SELECTIONTYPE_MENTAT;
+				g_selectionTypeNew = SELECTIONTYPE_MENTAT;
+				continue;
+			}
 		}
 		if (g_3dsRequestedMentat) {
 			g_3dsRequestedMentat = false;
@@ -1268,7 +1282,16 @@ static void GameLoop_Main(void)
 
 		key = GUI_Widget_HandleEvents(g_widgetLinkedListHead);
 
-		if (g_selectionType == SELECTIONTYPE_TARGET || g_selectionType == SELECTIONTYPE_PLACE || g_selectionType == SELECTIONTYPE_UNIT || g_selectionType == SELECTIONTYPE_STRUCTURE) {
+#ifdef __3DS__
+		if (!g_running) break;
+		if (g_gameMode != GM_NORMAL) {
+			g_selectionType = SELECTIONTYPE_MENTAT;
+			g_selectionTypeNew = SELECTIONTYPE_MENTAT;
+			continue;
+		}
+#endif
+
+		if (g_gameMode == GM_NORMAL && (g_selectionType == SELECTIONTYPE_TARGET || g_selectionType == SELECTIONTYPE_PLACE || g_selectionType == SELECTIONTYPE_UNIT || g_selectionType == SELECTIONTYPE_STRUCTURE)) {
 #ifdef __3DS__
 			if (g_timerGUI != l_lastBattleTick || g_viewport_forceRedraw || g_viewportPosition != g_minimapPosition || key != 0 || l_selectionState != g_selectionState) {
 				l_lastBattleTick = g_timerGUI;
@@ -1294,6 +1317,9 @@ static void GameLoop_Main(void)
 				GameLoop_Unit();
 				GameLoop_Structure();
 				GameLoop_House();
+#ifdef __3DS__
+				Balance_Tick();
+#endif
 
 				GUI_DrawScreen(SCREEN_0);
 #ifdef __NDS__
@@ -1328,7 +1354,9 @@ static void GameLoop_Main(void)
 
 	GFX_ClearScreen(SCREEN_1);
 
+#ifndef __3DS__
 	GUI_Screen_FadeIn(g_curWidgetXBase, g_curWidgetYBase, g_curWidgetXBase, g_curWidgetYBase, g_curWidgetWidth, g_curWidgetHeight, SCREEN_1, SCREEN_0);
+#endif
 }
 
 /**

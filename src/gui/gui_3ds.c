@@ -35,6 +35,7 @@
 #include "../tools.h"
 #include "../unit.h"
 #include "../unit_3ds.h"
+#include "../balance_3ds.h"
 #include "../input/mouse.h"
 #include "../input/input.h"
 #include "../timer.h"
@@ -55,6 +56,7 @@ static Widget *s_resultsButtons;
 static bool s_resultsContinueMission;
 static Widget *s_mentatButtons = NULL;
 static WindowDesc *s_dialogWindow = NULL;
+static int s_dialogAdjustDir = 1;
 static Widget *s_dialogChosen = NULL;
 static uint8 s_messageTop[TOP_WIDTH*TOP_HEIGHT], s_messageTopMask[TOP_WIDTH*TOP_HEIGHT];
 static uint8 s_messageBottom[BOTTOM_WIDTH*BOTTOM_HEIGHT], s_messageBottomMask[BOTTOM_WIDTH*BOTTOM_HEIGHT];
@@ -610,7 +612,8 @@ static bool CursorOverEnemy(int16 cx, int16 cy)
 	Unit *u = Unit_Get_ByPackedTile(packed);
 	if (u != NULL && u->o.flags.s.allocated && !u->o.flags.s.isNotOnMap &&
 	    u->o.houseID != g_playerHouseID &&
-	    ((u->o.seenByHouses & (1 << g_playerHouseID)) != 0 || g_debugScenario)) {
+	    ((u->o.seenByHouses & (1 << g_playerHouseID)) != 0 || g_debugScenario) &&
+	    (Balance_IsUnitVisibleToHouse(u, g_playerHouseID) || g_debugScenario)) {
 		return true;
 	}
 	Structure *s = Structure_Get_ByPackedTile(packed);
@@ -925,6 +928,13 @@ void GUI_3DS_SetWindow(struct WindowDesc *window)
 	}
 }
 
+int GUI_3DS_TakeDialogAdjustDir(void)
+{
+	int dir = s_dialogAdjustDir;
+	s_dialogAdjustDir = 1;
+	return dir;
+}
+
 uint16 GUI_3DS_TakeDialogEvent(Widget *head)
 {
 	Widget *chosen = s_dialogChosen;
@@ -949,7 +959,7 @@ static bool CustomDialog(void)
 static int DialogItems(Widget **items)
 {
 	int count=0;
-	for (Widget *w=s_mentatButtons ? s_mentatButtons : (s_resultsButtons && !CustomDialog()) ? s_resultsButtons : g_widgetLinkedListTail; w && count<9; w=w->next) {
+	for (Widget *w=s_mentatButtons ? s_mentatButtons : (s_resultsButtons && !CustomDialog()) ? s_resultsButtons : g_widgetLinkedListTail; w && count<10; w=w->next) {
 		if (!w->flags.invisible && w->width && w->height) items[count++]=w;
 	}
 	/* Options menu: "Continue game" belongs below "Quit playing". */
@@ -975,7 +985,7 @@ static void DialogMetrics(int count, int *outHeadingY, int *outHeadingCount, cha
                           int *outBtnX, int *outBtnW, int *outY0, int *outStep, int *outRows)
 {
 	int step = 27, rows = 6;
-	if (s_dialogWindow == &g_gameControlWindowDesc) { step = 23; rows = 9; }
+	if (s_dialogWindow == &g_gameControlWindowDesc) { step = 20; rows = 10; }
 	else if (s_dialogWindow == &g_optionsWindowDesc) { step = 27; rows = 7; }
 	else if (count <= 2) { step = 34; rows = 6; }
 
@@ -1164,7 +1174,7 @@ bool GUI_3DS_CancelMenu(void)
 		return true;
 	}
 	if (CustomDialog()) {
-		Widget *items[9];
+		Widget *items[10];
 		int count = DialogItems(items);
 		if (count <= 0) return false;
 		for (int i = count - 1; i >= 0; i--) {
@@ -1206,10 +1216,27 @@ void GUI_3DS_MenuInput(int dx, int dy, bool confirm)
 			s_dialogChosen = (s_dialogFocus == 0) ? s_mentatButtons : (s_mentatButtons->next ? s_mentatButtons->next : s_mentatButtons);
 		}
 	} else if (CustomDialog()) {
-		Widget *items[9]; int count=DialogItems(items);
+		Widget *items[10]; int count=DialogItems(items);
 		if (!count) return;
-		s_dialogFocus=(s_dialogFocus+dx+dy+count)%count;
-        if(confirm) s_dialogChosen=items[s_dialogFocus];
+		if (s_dialogWindow == &g_gameControlWindowDesc) {
+			if (dy != 0) s_dialogFocus = (s_dialogFocus + dy + count) % count;
+			if (dx != 0) {
+				/* Left/Right adjusts the focused setting directly (skip Back button). */
+				if (items[s_dialogFocus]->stringID != STR_PREVIOUS && items[s_dialogFocus]->stringID != STR_CANCEL) {
+					s_dialogAdjustDir = (dx < 0) ? -1 : 1;
+					s_dialogChosen = items[s_dialogFocus];
+				}
+			} else if (confirm) {
+				s_dialogAdjustDir = 1;
+				s_dialogChosen = items[s_dialogFocus];
+			}
+		} else {
+			s_dialogFocus=(s_dialogFocus+dx+dy+count)%count;
+			if(confirm) {
+				s_dialogAdjustDir = 1;
+				s_dialogChosen=items[s_dialogFocus];
+			}
+		}
 
 	} else if (g_3dsHousePickerActive) {
 		if (s_houseConfirmID != 0xFF) return;
@@ -1338,7 +1365,7 @@ void GUI_3DS_FactoryEvents(void)
 
 static void DialogBottom(void)
 {
-	Widget *items[9]; int count = DialogItems(items);
+	Widget *items[10]; int count = DialogItems(items);
 	char headingLines[2][128];
 	int headingY, headingCount, btnX, btnW, y0, step, rows;
 	DialogMetrics(count, &headingY, &headingCount, headingLines, &btnX, &btnW, &y0, &step, &rows);
@@ -1376,6 +1403,11 @@ static void DialogBottom(void)
 		bool dim = (s_dialogWindow != NULL && s_dialogWindow->stringID == STR_SELECT_A_SAVED_GAME_TO_LOAD && i < 5 && !s_saveSlots[i].used);
 		MenuButton(btnX, y, btnW, step - 3, NULL, selected, dim);
 		ButtonLabelText(btnX, y, btnW, step - 3, label, dim ? 110 : selected ? 216 : 15, dim ? CAIRO_NO_SHADOW : 0);
+		if (s_dialogWindow == &g_gameControlWindowDesc && selected &&
+		    items[i]->stringID != STR_PREVIOUS && items[i]->stringID != STR_CANCEL) {
+			ButtonLabelText(btnX + 4, y, 14, step - 3, "<", 216, 0);
+			ButtonLabelText(btnX + btnW - 18, y, 14, step - 3, ">", 216, 0);
+		}
 	}
 }
 
@@ -1891,7 +1923,7 @@ void GUI_3DS_StrategicSelecting(uint32 regions)
 	s_strategicArrowCount = 0;
 	s_strategicChosenRegion = 0;
 	s_strategicX = TOP_WIDTH / 2;
-	s_strategicY = 100;
+	s_strategicY = (100 * TOP_HEIGHT) / 240;
 }
 
 void GUI_3DS_StrategicAddArrow(uint16 region, int16 x, int16 y)
@@ -1968,12 +2000,13 @@ static void StrategicTop(void)
 	/* Start below the title printed on the original map artwork. */
 	const uint8 *src = GFX_Screen_Get_ByIndex(SCREEN_0);
 	if (src != NULL) {
-		for (int y = 20; y < TOP_HEIGHT; y++) {
-			int sy = (y * 5) / 6;
+		const int startY = (20 * TOP_HEIGHT) / 240;
+		for (int y = startY; y < TOP_HEIGHT; y++) {
+			int sy = (y * SCREEN_HEIGHT) / TOP_HEIGHT;
 			const uint8 *srcRow = src + sy * SCREEN_WIDTH;
 			uint8 *dstRow = g_topScreenBuffer + y * TOP_WIDTH;
 			for (int x = 0; x < TOP_WIDTH; x++) {
-				int sx = (x * 4) / 5;
+				int sx = (x * SCREEN_WIDTH) / TOP_WIDTH;
 				dstRow[x] = srcRow[sx];
 			}
 		}
@@ -2228,7 +2261,7 @@ static void DrawUnitMarker(const Unit *unit, int x, int y)
 	int top = y - radius, bottom = y + radius;
 	DrawSelectionCorners(g_topScreenBuffer, g_topScreenUIMask, TOP_WIDTH, left, top, right, bottom, arm);
 	if (unit->o.houseID != g_playerHouseID) return;
-	int maxHP = info->o.hitpoints;
+	int maxHP = Balance_GetUnitMaxHP(unit);
 	int hp = min(unit->o.hitpoints, maxHP);
 	int width = right - left - 1;
 	int fill = maxHP ? hp * width / maxHP : 0;
@@ -2307,20 +2340,34 @@ void GUI_3DS_RenderTopScreen(void)
 
 		static const char *houseNames[3] = {"Atreides", "Ordos", "Harkonnen"};
 		static const char *houseDescEN[3] = {
+			"The noble House of Caladan.\n\nHouse Perk: +20% sight range for units & structures.\nSpecial: Ornithopters, Sonic Tanks, and stealthed Fremen.",
+			"The wealthy cartel of Sigma Draconis.\n\nHouse Perk: +20% speed for all units & harvesters.\nSpecial: Raider trikes, invisible Saboteurs, and Deviators.",
+			"The brutal House of Giedi Prime.\n\nHouse Perk: +18% tank HP & damage (slower, costlier).\nSpecial: Devastator tanks and accurate Death Hand missiles."
+		};
+		static const char *houseDescLT[3] = {
+			"Kilminga Kaladano giminė.\n\nŠeimos privalumas: +20% matomumo spindulys.\nYpatingi: Ornitopteriai, garso tankai ir nematomi Fremenai.",
+			"Turtingas Sigma Draconis kartelis.\n\nŠeimos privalumas: +20% greitis unitams ir rinktuvams.\nYpatingi: Raider triračiai, nematomi diversantai ir Deviatoriai.",
+			"Žiauri Giedi Prime giminė.\n\nŠeimos privalumas: +18% tankų gyvybės ir žala.\nYpatingi: Devastator tankai ir tikslios Mirties Rankos raketos."
+		};
+
+		static const char *houseDescClassicEN[3] = {
 			"The noble House of Caladan.\n\nMasters of air power with Ornithopters, Sonic Tanks, and elite Fremen warriors.",
 			"The wealthy cartel of Sigma Draconis.\n\nFields fast Raider trikes, Saboteurs, and Deviator gas tanks that mind-control enemies.",
 			"The brutal House of Giedi Prime.\n\nCommands crushing heavy armor, Devastator tanks, and apocalyptic Death Hand missiles."
 		};
-		static const char *houseDescLT[3] = {
+		static const char *houseDescClassicLT[3] = {
 			"Kilminga Kaladano giminė.\n\nStipri aviacija (Ornitopteriai), garso tankai ir narsūs Fremenų kariai.",
 			"Turtingas Sigma Draconis kartelis.\n\nGreiti triračiai, sabotažistai ir Nukreipėjai, perimantys priešo techniką.",
 			"Žiauri Giedi Prime giminė.\n\nSunkiai šarvuota technika, Niokotojai ir atominės Mirties Rankos raketos."
 		};
+		const char *descText = Balance_IsEnabled()
+			? L10N(houseDescEN[focus], houseDescLT[focus])
+			: L10N(houseDescClassicEN[focus], houseDescClassicLT[focus]);
 
 		static char lines[10][128];
 		const char *next = NULL;
 		int maxW = min(TOP_WIDTH - 28, 304);
-		int numLines = Cairo_WrapText(L10N(houseDescEN[focus], houseDescLT[focus]), maxW, lines, 10, &next);
+		int numLines = Cairo_WrapText(descText, maxW, lines, 10, &next);
 
 		int descH = 0;
 		for (int i = 0; i < numLines; i++) {
@@ -2387,7 +2434,7 @@ void GUI_3DS_RenderTopScreen(void)
 #ifdef __NDS__
 					int dstBaseX = 8;
 					int dstBaseY = (TOP_HEIGHT - 64) / 2;
-					for (int cy = 0; cy < 64; cy++) {
+					for (int cy = 0; cy < 63; cy++) {
 						const uint8 *srcRow = s_heraldCrests[crestIdx] + cy * 84;
 						memcpy(g_topScreenBuffer + (dstBaseY + cy) * TOP_WIDTH + dstBaseX, srcRow, 84);
 						memset(g_topScreenUIMask + (dstBaseY + cy) * TOP_WIDTH + dstBaseX, 0, 84);
@@ -2545,6 +2592,81 @@ void GUI_3DS_RenderTopScreen(void)
 		if (GUI_3DS_MapPosToScreenPos(u->o.position, &sx, &sy)) DrawUnitMarker(u, sx, sy);
 	}
 
+	/* Visual sand-vibration & warning rings for Fremen drops, Thumpers, and Devastator fuses */
+	{
+		if (Balance_IsEnabled() && g_activeDevastatorFuses > 0) {
+			PoolFindStruct wfind;
+			wfind.houseID = HOUSE_INVALID;
+			wfind.index   = 0xFFFF;
+			wfind.type    = UNIT_DEVASTATOR;
+			while (true) {
+				Unit *wu = Unit_Find(&wfind);
+				if (wu == NULL) break;
+				if (wu->o.index >= UNIT_INDEX_MAX) continue;
+				const UnitExt *ext = &g_unitExt[wu->o.index];
+
+				if (ext->destructTimer > 0 && !wu->o.flags.s.isNotOnMap) {
+					int16 sx, sy;
+					if (GUI_3DS_MapPosToScreenPos(wu->o.position, &sx, &sy)) {
+						uint8 col = ((g_timerGUI / 6) & 1) ? 8 : 254;
+						char dlbl[16];
+						snprintf(dlbl, sizeof(dlbl), "%us!", (unsigned)((ext->destructTimer + 59) / 60));
+						GUI_3DS_DrawText(g_topScreenBuffer, TOP_WIDTH, sx - 8, max(2, sy - 22), dlbl, col);
+					}
+				}
+			}
+		}
+
+		for (int h = 0; h < HOUSE_MAX; h++) {
+			if (!g_pendingFremen[h].active) continue;
+			int16 sx, sy;
+			tile32 fpos = Tile_Center(Tile_UnpackTile(g_pendingFremen[h].targetTile));
+			if (GUI_3DS_MapPosToScreenPos(fpos, &sx, &sy)) {
+				int r = 4 + (int)((g_timerGUI / 2) % 12);
+				GUI_3DS_DrawRect(g_topScreenBuffer, TOP_WIDTH, sx - r, sy - r, sx + r, sy + r, 118);
+				GUI_3DS_DrawRect(g_topScreenBuffer, TOP_WIDTH, sx - r - 1, sy - r - 1, sx + r + 1, sy + r + 1, 254);
+			}
+		}
+
+		/* Draw indestructible black Thumper devices calling Sandworms (10s) */
+		for (int i = 0; i < MAX_PENDING_WORMS; i++) {
+			if (!g_pendingWorms[i].active) continue;
+			int16 sx, sy;
+			tile32 wpos = Tile_Center(Tile_UnpackTile(g_pendingWorms[i].targetTile));
+			if (GUI_3DS_MapPosToScreenPos(wpos, &sx, &sy)) {
+				/* Subtle pounding shockwave ring */
+				int pulse = (int)((g_timerGUI / 2) % 12);
+				int r = 5 + pulse;
+				GUI_3DS_DrawRect(g_topScreenBuffer, TOP_WIDTH, sx - r, sy - r, sx + r, sy + r, (pulse < 4) ? 118 : 13);
+				/* Black mechanical Thumper planted in the sand with animated piston */
+				int pistonY = ((g_timerGUI / 6) & 1) ? -2 : 0;
+				GUI_3DS_FillRect(g_topScreenBuffer, TOP_WIDTH, sx - 5, sy + 1, sx + 5, sy + 4, 12);  /* black base plate */
+				GUI_3DS_FillRect(g_topScreenBuffer, TOP_WIDTH, sx - 3, sy - 6, sx + 3, sy + 2, 12);  /* black body */
+				GUI_3DS_DrawRect(g_topScreenBuffer, TOP_WIDTH, sx - 3, sy - 6, sx + 3, sy + 2, 14);  /* metallic outline */
+				GUI_3DS_FillRect(g_topScreenBuffer, TOP_WIDTH, sx - 2, sy - 9 + pistonY, sx + 2, sy - 6 + pistonY, 13); /* piston */
+				GUI_3DS_PutPixel(g_topScreenBuffer, TOP_WIDTH, sx, sy - 3, ((g_timerGUI / 8) & 1) ? 8 : 118); /* indicator LED */
+			}
+		}
+
+		/* Concrete Wall 1..5 tile drag preview */
+		if (g_selectionType == SELECTIONTYPE_PLACE && g_wallDrag.active) {
+			uint16 cursorTile = GUI_3DS_ScreenPosToTile(g_cursor3DS_X, g_cursor3DS_Y);
+			Balance_WallDragUpdate(cursorTile);
+			uint16 wTiles[5];
+			int wCount = Balance_WallDragGetTiles(wTiles);
+			for (int wi = 0; wi < wCount; wi++) {
+				int16 sx, sy;
+				tile32 wp = Tile_Center(Tile_UnpackTile(wTiles[wi]));
+				if (GUI_3DS_MapPosToScreenPos(wp, &sx, &sy)) {
+					int half = (TOP_WIDTH == 256) ? 8 : 12;
+					uint8 col = (wi == 0 || Structure_IsValidBuildLocation(wTiles[wi], STRUCTURE_WALL) != 0) ? 147 : 8;
+					GUI_3DS_DrawRect(g_topScreenBuffer, TOP_WIDTH, sx - half, sy - half, sx + half, sy + half, col);
+					GUI_3DS_DrawRect(g_topScreenBuffer, TOP_WIDTH, sx - half + 1, sy - half + 1, sx + half - 1, sy + half - 1, 254);
+				}
+			}
+		}
+	}
+
 	/* Draw Active Box Selection */
 	if (g_boxSelectActive && (abs(g_boxSelectCurrX - g_boxSelectStartX) >= 4 || abs(g_boxSelectCurrY - g_boxSelectStartY) >= 4)) {
 		int16 x1 = g_boxSelectStartX;
@@ -2596,7 +2718,7 @@ void GUI_3DS_RenderTopScreen(void)
 			    g_selectionType != SELECTIONTYPE_PLACE && !isBoxDragging &&
 			    (g_selectionType == SELECTIONTYPE_TARGET || hasFriendlyUnitSelected);
 			if (showTargetCursor) {
-				uint8 ringColor = (CursorOverEnemy(cx, cy) || (g_selectionType == SELECTIONTYPE_TARGET && g_unitHouseMissile != NULL)) ? 8 : 254;
+				uint8 ringColor = (CursorOverEnemy(cx, cy) || (g_selectionType == SELECTIONTYPE_TARGET && (g_unitHouseMissile != NULL || g_fremenTargetMode))) ? 8 : 254;
 				GUI_3DS_DrawTargetCursor(g_topScreenBuffer, TOP_WIDTH, cx, cy, ringColor);
 			} else {
 				GUI_3DS_DrawCursor(g_topScreenBuffer, TOP_WIDTH, cx, cy);
@@ -2628,7 +2750,7 @@ static const char *GUI_3DS_GetActionLabel(uint16 action)
  * Original-style Dune II action panel (bottom-right of the bottom screen)
  * ========================================================================= */
 
-enum { HIT_PORTRAIT = 1, HIT_UNIT_ACTION, HIT_CANCEL, HIT_PLACE_HERE, HIT_CONFIRM, HIT_REPAIR, HIT_PRIMARY, HIT_UPGRADE, HIT_SMART_ORDER, HIT_SQUAD_UNIT, HIT_JUMP_BASE, HIT_OPEN_FACTORY };
+enum { HIT_PORTRAIT = 1, HIT_UNIT_ACTION, HIT_CANCEL, HIT_PLACE_HERE, HIT_CONFIRM, HIT_REPAIR, HIT_PRIMARY, HIT_UPGRADE, HIT_SMART_ORDER, HIT_SQUAD_UNIT, HIT_JUMP_BASE, HIT_OPEN_FACTORY, HIT_CALL_CARRYALL, HIT_CALL_WORM };
 
 typedef struct PanelHit {
 	int16  x, y, w, h;
@@ -2889,18 +3011,20 @@ static void PanelStructureStatusBox(Structure *s,const StructureInfo *si)
  int total=(int)buildTime<<8;
  int pct=ready ? 100 : building && total ? clamp((total-(int)s->countDown)*100/total,0,99) : 0;
  bool palaceReady = false;
+ bool fremenAlive = false;
  if(s->o.flags.s.upgrading) pct=clamp(100-(int)s->upgradeTimeLeft,0,100);
  else if(s->o.type==STRUCTURE_PALACE) {
-  uint16 maxCD=s->o.houseID<HOUSE_MAX ? g_table_houseInfo[s->o.houseID].specialCountDown : 0;
-  palaceReady=(mine && s->countDown==0 && g_unitHouseMissile==NULL);
-  pct=(s->countDown==0 && !(mine && g_unitHouseMissile!=NULL)) ? 100 : (maxCD ? clamp(((int)maxCD-(int)s->countDown)*100/(int)maxCD,0,99) : 0);
+  uint16 maxCD=s->o.houseID<HOUSE_MAX ? Balance_GetSpecialCountDown(s->o.houseID) : 0;
+  fremenAlive = (s->o.houseID < HOUSE_MAX && g_table_houseInfo[s->o.houseID].specialWeapon == HOUSE_WEAPON_FREMEN && Balance_HasAliveFremen(s->o.houseID));
+  palaceReady=(mine && s->countDown==0 && g_unitHouseMissile==NULL && !g_fremenTargetMode && !fremenAlive);
+  pct=(s->countDown==0 && !fremenAlive && !(mine && (g_unitHouseMissile!=NULL || g_fremenTargetMode))) ? 100 : (maxCD ? clamp(((int)maxCD-(int)s->countDown)*100/(int)maxCD,0,99) : 0);
  }
  const char *action = (s->o.type == STRUCTURE_CONSTRUCTION_YARD) ? L10N("BUILD IT (Y)", "STATYTI (Y)") : L10N("BUILD IT (Y)", "GAMINTI (Y)");
  if(!mine) action=L10N("ENEMY","PRIEŠAS");
  else if(ready) action=L10N("PLACE IT (Y)","STATYTI (Y)");
  else if(building) action=L10N("CANCEL (L+Y)","ATŠAUKTI (L+Y)");
  else if(s->o.type==STRUCTURE_STARPORT) action=L10N("ORDER (Y)","UŽSAKYTI (Y)");
- else if(s->o.type==STRUCTURE_PALACE) action=(g_unitHouseMissile!=NULL) ? L10N("AIMING","TAIKOMASI") : (s->countDown ? L10N("CHARGING","KRAUNASI") : L10N("LAUNCH (Y)","PALEISTI (Y)"));
+ else if(s->o.type==STRUCTURE_PALACE) action=(g_unitHouseMissile!=NULL || g_fremenTargetMode) ? L10N("AIMING","TAIKOMASI") : (fremenAlive ? L10N("ACTIVE","AKTYVŪS") : (s->countDown ? L10N("CHARGING","KRAUNASI") : L10N("LAUNCH (Y)","PALEISTI (Y)")));
  else if(!info->flags.factory) action=L10N("SELECT ALL (X)","VISI KARIAI (X)");
  snprintf(label,sizeof(label),"%s",action);
 	BattleButton(174, 146, 142, 76, "", false, false);
@@ -2931,8 +3055,12 @@ static void PanelStructureStatusBox(Structure *s,const StructureInfo *si)
  if(count<=1) return false;
  char title[32]; snprintf(title,sizeof(title),L10N("UNITS: %d","KARIAI: %d"),count);
  BattleText(245,46,title,g_fontNew8p,TC_TEXT,false);
- int visible=count>12 ? 11 : count;
- for(int i=0;i<min(count,12);i++) {
+ bool canWorm = Balance_CanSelectedFremenCallWorm();
+ bool canCarryall = !canWorm && Balance_HasRepairableSelection();
+ bool hasExtraBtn = (canWorm || canCarryall);
+ int maxSlots = hasExtraBtn ? 9 : 12;
+ int visible=count>maxSlots ? (maxSlots - 1) : count;
+ for(int i=0;i<min(count,maxSlots);i++) {
   int x=177+(i%3)*46, y=60+(i/3)*41;
   if(i>=visible) {
    char more[16]; snprintf(more,sizeof(more),"+%d",count-visible);
@@ -2940,7 +3068,7 @@ static void PanelStructureStatusBox(Structure *s,const StructureInfo *si)
    continue;
   }
   Unit *u=units[i];
-  uint32 maxHP=g_table_unitInfo[u->o.type].o.hitpoints;
+  uint32 maxHP=Balance_GetUnitMaxHP(u);
   uint32 hp=min((uint32)u->o.hitpoints,maxHP);
   uint8 color=hp<=maxHP/4 ? TC_RED : hp<=maxHP/2 ? TC_YELLOW : TC_GREEN;
   int fill=maxHP ? min(40,(int)(hp*40/maxHP)) : 0;
@@ -2952,6 +3080,13 @@ static void PanelStructureStatusBox(Structure *s,const StructureInfo *si)
   DrawSelectionCorners(g_bottomScreenBuffer, g_bottomScreenUIMask, BOTTOM_WIDTH,
     x+1, y+6, x+42, y+35, 6);
   PanelAddHit(x,y,44,39,HIT_SQUAD_UNIT,u->o.index);
+ }
+ if (canWorm) {
+  BattleButton(174, 196, 142, 24, L10N("CALL WORM", "KVIESTI KIRMĖLĘ"), false, false);
+  PanelAddHit(174, 196, 142, 24, HIT_CALL_WORM, 0);
+ } else if (canCarryall) {
+  BattleButton(174, 196, 142, 24, L10N("CARRYALL REPAIR", "CARRYALL REMONT."), false, false);
+  PanelAddHit(174, 196, 142, 24, HIT_CALL_CARRYALL, 0);
  }
  return true;
 }
@@ -2976,10 +3111,15 @@ static void DrawActionPanel(void)
 		snprintf(title, sizeof(title), "%.13s", String_Get_ByIndex(si->o.stringID_abbrev));
 		PanelHeaderCentered(title, si->o.spriteID);
 
-		BattleText(245, 118, L10N("SELECT LOCATION", "PASIRINKITE VIETĄ"), g_fontNew6p, TC_WHITE, true);
-		BattleText(245, 132, L10N("TO BUILD", "STATYBAI"), g_fontNew6p, TC_WHITE, true);
+		if (g_structureActiveType == STRUCTURE_WALL && g_wallDrag.active) {
+			BattleText(245, 118, L10N("DRAG UP TO 5", "TEMPKITE IKI 5"), g_fontNew6p, TC_WHITE, true);
+			BattleText(245, 132, L10N("WALL TILES", "SIENOS LANG."), g_fontNew6p, TC_WHITE, true);
+		} else {
+			BattleText(245, 118, L10N("SELECT LOCATION", "PASIRINKITE VIETĄ"), g_fontNew6p, TC_WHITE, true);
+			BattleText(245, 132, L10N("TO BUILD", "STATYBAI"), g_fontNew6p, TC_WHITE, true);
+		}
 
-		BattleButton(174, 172, 142, 22, L10N("PLACE (A)", "STATYTI (A)"), false, g_selectionState <= 0);
+		BattleButton(174, 172, 142, 22, L10N("PLACE (A)", "STATYTI (A)"), false, !g_wallDrag.active && g_selectionState <= 0);
 		PanelAddHit(174, 172, 142, 22, HIT_PLACE_HERE, 0);
 		BattleButton(174, 198, 142, 22, L10N("CANCEL (B)", "ATŠAUKTI (B)"), false, false);
 		PanelAddHit(174, 198, 142, 22, HIT_CANCEL, 0);
@@ -2988,14 +3128,17 @@ static void DrawActionPanel(void)
 
 	/* ---- Target selection --------------------------------------------------- */
 	if (g_selectionType == SELECTIONTYPE_TARGET) {
-		const char *actName = (g_unitHouseMissile != NULL) ? L10N("DEATH HAND", "MIRTIES RANKA") : GUI_3DS_GetActionLabel(g_activeAction);
-		if (g_unitSelected == NULL && g_unitHouseMissile != NULL) {
+		const char *actName = g_fremenTargetMode ? L10N("FREMEN DROP", "FREMENAI") :
+		                      ((g_unitHouseMissile != NULL) ? L10N("DEATH HAND", "MIRTIES RANKA") : GUI_3DS_GetActionLabel(g_activeAction));
+		if (g_fremenTargetMode) {
+			PanelHeaderSpecial(actName, HOUSE_WEAPON_FREMEN);
+		} else if (g_unitSelected == NULL && g_unitHouseMissile != NULL) {
 			PanelHeaderSpecial(actName, HOUSE_WEAPON_MISSILE);
 		} else {
 			uint16 sprite = (g_unitSelected != NULL) ? g_table_unitInfo[g_unitSelected->o.type].o.spriteID : 0;
 			PanelHeader(actName, sprite, true);
 		}
-		BattleText(245, 118, L10N("SELECT TARGET", "PASIRINKITE"), g_fontNew6p, TC_TEXT, false);
+		BattleText(245, 118, g_fremenTargetMode ? L10N("UNVEILED TILE", "ATIDENGTA VIETA") : L10N("SELECT TARGET", "PASIRINKITE"), g_fontNew6p, TC_TEXT, false);
 		BattleText(245, 132, L10N("ON THE MAP.", "TAIKINĮ ŽEMĖLAPY."), g_fontNew6p, TC_TEXT, false);
 		BattleButton(174, 172, 142, 22, L10N("CONFIRM (A)", "PATVIRTINTI (A)"), false, false);
 		PanelAddHit(174, 172, 142, 22, HIT_CONFIRM, 0);
@@ -3018,15 +3161,24 @@ static void DrawActionPanel(void)
 				Unit *u = g_selectedUnits[i];
 				if (!u || !u->o.flags.s.allocated || u->o.flags.s.isNotOnMap) continue;
 				hp += u->o.hitpoints;
-				maxHP += g_table_unitInfo[u->o.type].o.hitpoints;
+				maxHP += Balance_GetUnitMaxHP(u);
 			}
 			snprintf(title, sizeof(title), L10N("SQUAD x%u", "BŪRYS x%u"), g_selectedUnitsCount);
 		} else {
 			hp = g_unitSelected->o.hitpoints;
-			maxHP = ui->o.hitpoints;
-			snprintf(title, sizeof(title), "%.18s", String_Get_ByIndex(ui->o.stringID_abbrev));
+			maxHP = Balance_GetUnitMaxHP(g_unitSelected);
+			if (g_unitSelected->o.index < UNIT_INDEX_MAX && g_unitExt[g_unitSelected->o.index].isFremen) {
+				snprintf(title, sizeof(title), "%s", g_unitExt[g_unitSelected->o.index].isStealthed ? L10N("FREMEN (CLOAK)", "FREMENAI (NEM.)") : L10N("FREMEN", "FREMENAI"));
+			} else {
+				snprintf(title, sizeof(title), "%.18s", String_Get_ByIndex(ui->o.stringID_abbrev));
+			}
 		}
-		PanelHeader(title, ui->o.spriteID, true);
+		bool singleFremen = (g_selectedUnitsCount <= 1 && g_unitSelected->o.index < UNIT_INDEX_MAX && g_unitExt[g_unitSelected->o.index].isFremen);
+		if (singleFremen) {
+			PanelHeaderSpecial(title, HOUSE_WEAPON_FREMEN);
+		} else {
+			PanelHeader(title, ui->o.spriteID, true);
+		}
 		PanelDamageBar(256, 61, 56, 20, hp, maxHP);
 		if (g_unitSelected->o.houseID != g_playerHouseID) return;
 
@@ -3037,24 +3189,67 @@ static void DrawActionPanel(void)
             if (action == ACTION_ATTACK) combat = true;
             if (action == ACTION_RETREAT || action == ACTION_DESTRUCT) secondary = action;
         }
+        bool canWorm = Balance_CanSelectedFremenCallWorm();
+        bool canCarryall = !canWorm && Balance_HasRepairableSelection();
         if(combat) {
          bool isAttackMove = (g_unitSelected->actionID==ACTION_ATTACK || g_unitSelected->actionID==ACTION_MOVE ||
                               g_unitSelected->nextActionID==ACTION_ATTACK || g_unitSelected->nextActionID==ACTION_MOVE);
          bool isGuard = (g_unitSelected->actionID==ACTION_GUARD || g_unitSelected->nextActionID==ACTION_GUARD);
-         BattleButton(174,118,142,50,L10N("ATTACK /\nMOVE (A)","PULTI /\nJUDĖTI (A)"),isAttackMove,false);
-         PanelAddHit(174,118,142,50,HIT_SMART_ORDER,0);
+         if (canWorm || canCarryall) {
+             BattleButton(174,118,142,24,L10N("ATTACK/MOVE (A)","PULTI/JUDĖTI (A)"),isAttackMove,false);
+             PanelAddHit(174,118,142,24,HIT_SMART_ORDER,0);
+             if (canWorm) {
+                 BattleButton(174,144,142,24,L10N("CALL WORM","KVIESTI KIRMĖLĘ"),false,false);
+                 PanelAddHit(174,144,142,24,HIT_CALL_WORM,0);
+             } else {
+                 BattleButton(174,144,142,24,L10N("CARRYALL REPAIR","CARRYALL REMONT."),false,false);
+                 PanelAddHit(174,144,142,24,HIT_CALL_CARRYALL,0);
+             }
+         } else {
+             BattleButton(174,118,142,50,L10N("ATTACK /\nMOVE (A)","PULTI /\nJUDĖTI (A)"),isAttackMove,false);
+             PanelAddHit(174,118,142,50,HIT_SMART_ORDER,0);
+         }
          if (secondary != ACTION_MAX) {
+             char secBuf[32];
              const char *label = secondary == ACTION_RETREAT ? L10N("RETREAT (R)", "ATSITR. (R)") : GUI_3DS_GetActionLabel(secondary);
              bool active = g_unitSelected->actionID == secondary || g_unitSelected->nextActionID == secondary;
+             if (secondary == ACTION_DESTRUCT && g_unitSelected->o.type == UNIT_DEVASTATOR &&
+                 g_unitSelected->o.index < UNIT_INDEX_MAX && g_unitExt[g_unitSelected->o.index].destructTimer > 0) {
+                 snprintf(secBuf, sizeof(secBuf), L10N("DETONATE %us!", "SPROGS %us!"),
+                          (unsigned)((g_unitExt[g_unitSelected->o.index].destructTimer + 59) / 60));
+                 label = secBuf;
+                 active = true;
+             }
              BattleButton(174, 170, 142, 24, label, active, false);
              PanelAddHit(174, 170, 142, 24, HIT_UNIT_ACTION, secondary);
          }
          BattleButton(174,196,142,24,L10N("GUARD (Y)","SAUGOTI (Y)"),isGuard,false);
          PanelAddHit(174,196,142,24,HIT_UNIT_ACTION,ACTION_GUARD);
+        } else if (ui->movementType == MOVEMENT_WINGER) {
+         /* Autonomous aircraft (Ornithopter, Carryall, Frigate) have no player command buttons. */
+         if (g_unitSelected->o.type == UNIT_ORNITHOPTER && Balance_IsEnabled() && g_unitSelected->o.index < UNIT_INDEX_MAX) {
+          const UnitExt *oext = &g_unitExt[g_unitSelected->o.index];
+          char st[32];
+          if (oext->rearming) {
+           snprintf(st, sizeof(st), "%s", L10N("REARMING...", "PASIPILDO..."));
+          } else {
+           snprintf(st, sizeof(st), L10N("ROCKETS: %u/%u", "RAKETOS: %u/%u"), (unsigned)oext->ammo, (unsigned)ORNITHOPTER_MAX_AMMO);
+          }
+          BattleButton(174, 130, 142, 26, st, false, true);
+         } else {
+          BattleButton(174, 130, 142, 26, L10N("AUTONOMOUS", "AUTONOMINIS"), false, true);
+         }
         } else {
-         /* Harvesters, MCVs and saboteurs retain their original commands. */
-         for(int slot=0;slot<4;slot++) {
+         /* Harvesters, MCVs and saboteurs retain their original commands (deduplicated). */
+         int btnCount = canCarryall ? 3 : 4;
+         int drawn = 0;
+         for(int slot=0;slot<4 && drawn<btnCount;slot++) {
           uint16 action=ui->o.actionsPlayer[slot]; if(action>=ACTION_MAX) continue;
+          bool dup = false;
+          for (int prev = 0; prev < slot; prev++) {
+           if (ui->o.actionsPlayer[prev] == action) { dup = true; break; }
+          }
+          if (dup) continue;
           char label[40]; snprintf(label,sizeof(label),"%s (%s)",GUI_3DS_GetActionLabel(action),PanelActionKey(action));
           bool isActive = false;
           if(action==ACTION_HARVEST) {
@@ -3070,8 +3265,13 @@ static void DrawActionPanel(void)
           } else {
            isActive = (g_unitSelected->actionID==action || g_unitSelected->nextActionID==action);
           }
-          BattleButton(174,118+slot*26,142,22,label,isActive,false);
-          PanelAddHit(174,118+slot*26,142,22,HIT_UNIT_ACTION,action);
+          BattleButton(174,118+drawn*26,142,22,label,isActive,false);
+          PanelAddHit(174,118+drawn*26,142,22,HIT_UNIT_ACTION,action);
+          drawn++;
+         }
+         if (canCarryall) {
+          BattleButton(174,118+3*26,142,22,L10N("CARRYALL REPAIR","CARRYALL REMONT."),false,false);
+          PanelAddHit(174,118+3*26,142,22,HIT_CALL_CARRYALL,0);
          }
         }
 		return;
@@ -3355,59 +3555,114 @@ void GUI_3DS_RenderBottomScreen(void)
 #elif defined(__3DS__)
 		radarDirty = ((g_timerGame - s_radarCacheTick) >= 3 || s_radarCacheTick == 0xFFFFFFFF || g_viewport_forceRedraw || g_playerHouseID != s_radarCacheHouse);
 #endif
-		if (radarDirty) {
-			s_radarCacheTick = g_timerGame;
-			s_radarCacheHouse = g_playerHouseID;
-			for (int my = 0; my < 64; my++) {
-				uint8 *row0 = s_radarCache + (my * 2) * 128;
-				uint8 *row1 = row0 + 128;
-				for (int mx = 0; mx < 64; mx++) {
-					uint16 packed = Tile_PackXY(mx, my);
-					Tile *t = &g_map[packed];
-					uint8 col = 0; /* Fog of war */
-
-					if (t->isUnveiled || g_debugScenario) {
-						if (t->hasUnit) {
-							Unit *un = Unit_Get_ByPackedTile(packed);
-							if (un != NULL) {
-								if (un->o.type == UNIT_SANDWORM) col = 255;
-								else {
-									uint8 houseID = Unit_GetHouseID(un);
-									col = houseID < HOUSE_MAX ? g_table_houseInfo[houseID].minimapColor : 0;
-								}
-							}
-						}
-						if (col == 0 && t->hasStructure) {
-							Structure *st = Structure_Get_ByPackedTile(packed);
-							if (st != NULL) {
-								col = st->o.houseID < HOUSE_MAX ? g_table_houseInfo[st->o.houseID].minimapColor : 0;
-							}
-						}
-						if (col == 0) {
-							uint16 type = Map_GetLandscapeType(packed);
-							switch (type) {
-								case LST_SPICE: col = 178; break;
-								case LST_THICK_SPICE: col = 186; break;
-								case LST_ENTIRELY_ROCK: case LST_MOSTLY_ROCK: case LST_PARTIAL_ROCK:
-								case LST_ENTIRELY_MOUNTAIN: case LST_PARTIAL_MOUNTAIN:
-									col = 23; break;
-								case LST_ENTIRELY_DUNE: case LST_PARTIAL_DUNE:
-									col = 114; break;
-								default: col = 112; break;
-							}
-						}
-					}
-
-					int rx = mx * 2;
-					row0[rx] = col;
-					row0[rx + 1] = col;
-					row1[rx] = col;
-					row1[rx + 1] = col;
+		if (Balance_IsRadarBlackedOut(g_playerHouseID)) {
+			/* Sabotaged Outpost: throttled static noise in s_radarCache until rebuilt */
+			static uint32 s_blackoutTick = 0xFFFFFFFFu;
+			if (s_radarCacheHouse != 0xFE || (uint32)(g_timerGame - s_blackoutTick) >= 12u) {
+				s_blackoutTick = g_timerGame;
+				s_radarCacheHouse = 0xFE;
+				uint32 seed = g_timerGame * 1664525u + 1013904223u;
+				for (int i = 0; i < 128 * 128; i++) {
+					seed = seed * 1664525u + 1013904223u;
+					s_radarCache[i] = ((seed >> 28) == 0) ? 13 : 0;
 				}
 			}
-		}
-		for (int y = 0; y < 128; y++) {
-			memcpy(g_bottomScreenBuffer + (76 + y) * BOTTOM_WIDTH + 13, s_radarCache + y * 128, 128);
+			for (int y = 0; y < 128; y++) {
+				memcpy(g_bottomScreenBuffer + (76 + y) * BOTTOM_WIDTH + 13, s_radarCache + y * 128, 128);
+			}
+			BattleText(77, 134, L10N("RADAR OFFLINE", "RADARAS IŠJ."), g_fontNew6p, TC_RED, true);
+		} else {
+			if (radarDirty) {
+				s_radarCacheTick = g_timerGame;
+				s_radarCacheHouse = g_playerHouseID;
+				for (int my = 0; my < 64; my++) {
+					uint8 *row0 = s_radarCache + (my * 2) * 128;
+					uint8 *row1 = row0 + 128;
+					for (int mx = 0; mx < 64; mx++) {
+						uint16 packed = Tile_PackXY(mx, my);
+						Tile *t = &g_map[packed];
+						uint8 col = 0; /* Fog of war */
+
+						if (t->isUnveiled || g_debugScenario) {
+							if (t->hasUnit) {
+								Unit *un = Unit_Get_ByPackedTile(packed);
+								if (un != NULL && (Balance_IsUnitVisibleToHouse(un, g_playerHouseID) || g_debugScenario)) {
+									if (un->o.type == UNIT_SANDWORM) col = 255;
+									else if (un->o.index < UNIT_INDEX_MAX && g_unitExt[un->o.index].isFremen) col = 13;
+									else {
+										uint8 houseID = Unit_GetHouseID(un);
+										col = houseID < HOUSE_MAX ? g_table_houseInfo[houseID].minimapColor : 0;
+									}
+								}
+							}
+							if (col == 0 && t->hasStructure) {
+								Structure *st = Structure_Get_ByPackedTile(packed);
+								if (st != NULL) {
+									col = st->o.houseID < HOUSE_MAX ? g_table_houseInfo[st->o.houseID].minimapColor : 0;
+								}
+							}
+							if (col == 0) {
+								uint16 type = Map_GetLandscapeType(packed);
+								switch (type) {
+									case LST_SPICE: col = 178; break;
+									case LST_THICK_SPICE: col = 186; break;
+									case LST_ENTIRELY_ROCK: case LST_MOSTLY_ROCK: case LST_PARTIAL_ROCK:
+									case LST_ENTIRELY_MOUNTAIN: case LST_PARTIAL_MOUNTAIN:
+										col = 23; break;
+									case LST_ENTIRELY_DUNE: case LST_PARTIAL_DUNE:
+										col = 114; break;
+									default: col = 112; break;
+								}
+							}
+						} else if (t->hasUnit) {
+							/* Saboteur destroyed enemy Outpost -> reveal all enemy units on radar even under fog */
+							Unit *un = Unit_Get_ByPackedTile(packed);
+							if (un != NULL && un->o.type != UNIT_SANDWORM &&
+							    Balance_IsEnemyRevealed(g_playerHouseID, Unit_GetHouseID(un)) &&
+							    Balance_IsUnitVisibleToHouse(un, g_playerHouseID)) {
+								uint8 houseID = Unit_GetHouseID(un);
+								col = houseID < HOUSE_MAX ? g_table_houseInfo[houseID].minimapColor : 0;
+							}
+						}
+
+						int rx = mx * 2;
+						row0[rx] = col;
+						row0[rx + 1] = col;
+						row1[rx] = col;
+						row1[rx + 1] = col;
+					}
+				}
+			}
+			for (int y = 0; y < 128; y++) {
+				memcpy(g_bottomScreenBuffer + (76 + y) * BOTTOM_WIDTH + 13, s_radarCache + y * 128, 128);
+			}
+
+			/* Blinking Sandworm emerge warning pings on the radar */
+			if (((g_timerGUI / 6) & 1) == 0) {
+				PoolFindStruct wfind;
+				wfind.houseID = HOUSE_INVALID;
+				wfind.index   = 0xFFFF;
+				wfind.type    = UNIT_SANDWORM;
+				while (true) {
+					Unit *wu = Unit_Find(&wfind);
+					if (wu == NULL) break;
+					if (wu->o.index < UNIT_INDEX_MAX && g_unitExt[wu->o.index].wormWarnTicks > 0) {
+						uint16 wt = g_unitExt[wu->o.index].wormWarnTile;
+						int rx = 13 + Tile_GetPackedX(wt) * 2;
+						int ry = 76 + Tile_GetPackedY(wt) * 2;
+						GUI_3DS_DrawRect(g_bottomScreenBuffer, BOTTOM_WIDTH, max(13, rx - 4), max(76, ry - 4), min(140, rx + 5), min(203, ry + 5), 8);
+						GUI_3DS_FillRect(g_bottomScreenBuffer, BOTTOM_WIDTH, max(13, rx - 1), max(76, ry - 1), min(140, rx + 2), min(203, ry + 2), 255);
+					}
+				}
+				for (int i = 0; i < MAX_PENDING_WORMS; i++) {
+					if (!g_pendingWorms[i].active) continue;
+					uint16 wt = g_pendingWorms[i].targetTile;
+					int rx = 13 + Tile_GetPackedX(wt) * 2;
+					int ry = 76 + Tile_GetPackedY(wt) * 2;
+					GUI_3DS_DrawRect(g_bottomScreenBuffer, BOTTOM_WIDTH, max(13, rx - 4), max(76, ry - 4), min(140, rx + 5), min(203, ry + 5), 8);
+					GUI_3DS_FillRect(g_bottomScreenBuffer, BOTTOM_WIDTH, max(13, rx - 1), max(76, ry - 1), min(140, rx + 2), min(203, ry + 2), 255);
+				}
+			}
 		}
 	}
 
@@ -3505,7 +3760,7 @@ void GUI_3DS_HandleBottomTouch(int16 touchX, int16 touchY)
 			GUI_3DS_MenuInput(0, 0, true);
 			return;
 		} else if (CustomDialog()) {
-			Widget *items[9]; int count = DialogItems(items);
+			Widget *items[10]; int count = DialogItems(items);
 			int ly0, lstep, lrows, lbtnX, lbtnW;
 			DialogLayout(count, &ly0, &lstep, &lrows, &lbtnX, &lbtnW);
 			int first = max(0, s_dialogFocus - (lrows - 1));
@@ -3733,7 +3988,8 @@ void GUI_3DS_HandleBottomTouch(int16 touchX, int16 touchY)
 							Unit_3DS_OpenFactory(st);
 						} else if (g_table_structureInfo[st->o.type].o.flags.factory) {
 							Unit_3DS_BuildStructureObject(st);
-						} else if (st->o.type == STRUCTURE_PALACE && st->countDown == 0 && g_unitHouseMissile == NULL) {
+						} else if (st->o.type == STRUCTURE_PALACE && st->countDown == 0 && g_unitHouseMissile == NULL && !g_fremenTargetMode &&
+						           !(st->o.houseID < HOUSE_MAX && g_table_houseInfo[st->o.houseID].specialWeapon == HOUSE_WEAPON_FREMEN && Balance_HasAliveFremen(st->o.houseID))) {
 							Structure_ActivateSpecial(st);
 							Sound_StartSound(3);
 						} else {
@@ -3746,6 +4002,14 @@ void GUI_3DS_HandleBottomTouch(int16 touchX, int16 touchY)
 
 				case HIT_JUMP_BASE:
 					Unit_3DS_CycleStructureType(0);
+					break;
+
+				case HIT_CALL_CARRYALL:
+					if (Balance_RequestCarryallRepair()) Sound_StartSound(3);
+					break;
+
+				case HIT_CALL_WORM:
+					if (Balance_SelectedFremenCallWorm()) Sound_StartSound(3);
 					break;
 
 				default: break;

@@ -13,6 +13,9 @@
 
 #include "animation.h"
 #include "audio/sound.h"
+#ifdef __3DS__
+#include "balance_3ds.h"
+#endif
 #include "config.h"
 #include "explosion.h"
 #include "gui/gui.h"
@@ -200,6 +203,156 @@ void GameLoop_Unit(void)
 		}
 
 		if (tickMovement) {
+#ifdef __3DS__
+			if (Balance_IsEnabled() && u->o.index < UNIT_INDEX_MAX) {
+				UnitExt *ext = &g_unitExt[u->o.index];
+
+				/* Track stationary ticks for heavy-tank accuracy bonus */
+				if (u->speed == 0) {
+					if (ext->stationaryTicks < 60) ext->stationaryTicks += 3;
+				} else {
+					ext->stationaryTicks = 0;
+				}
+
+				/* Deviator 30-second minimum lock countdown */
+				if (ext->deviationLockTicks > 0) {
+					ext->deviationLockTicks = (ext->deviationLockTicks > 3) ? (ext->deviationLockTicks - 3) : 0;
+				}
+
+				/* Devastator 5-second self-destruct countdown */
+				if (ext->destructTimer > 0) {
+					if (ext->destructTimer <= 3) {
+						ext->destructTimer = 0;
+						if (g_activeDevastatorFuses > 0) g_activeDevastatorFuses--;
+						Unit_SetAction(u, ACTION_DESTRUCT);
+					} else {
+						ext->destructTimer -= 3;
+					}
+				}
+
+				/* Sandworm one-time radar alert countdown */
+				if (u->o.type == UNIT_SANDWORM && ext->wormWarnTicks > 0) {
+					ext->wormWarnTicks = (ext->wormWarnTicks > 3) ? (ext->wormWarnTicks - 3) : 0;
+				}
+
+				/* Ornithopter return to High Tech Factory to rearm */
+				if (u->o.type == UNIT_ORNITHOPTER && ext->rearming) {
+					if (!Balance_IsEnabled()) {
+						ext->rearming = 0;
+						ext->rearmTimer = 0;
+					} else {
+						PoolFindStruct hfind;
+						Structure *htf = NULL;
+						uint16 bestDist = 0xFFFF;
+						hfind.houseID = Unit_GetHouseID(u);
+						hfind.index   = 0xFFFF;
+						hfind.type    = STRUCTURE_HIGH_TECH;
+						while (true) {
+							Structure *hs = Structure_Find(&hfind);
+							if (hs == NULL) break;
+							uint16 dd = Tile_GetDistance(u->o.position, hs->o.position);
+							if (dd < bestDist) { bestDist = dd; htf = hs; }
+						}
+						u->targetAttack = 0;
+						u->targetMove = 0;
+						u->o.script.delay = 6; /* Hold autonomous attack script while flying back to rearm */
+						if (htf != NULL) {
+							tile32 pad = Tile_Center(htf->o.position);
+							u->currentDestination = pad;
+							Unit_SetOrientation(u, Tile_GetDirection(u->o.position, pad), false, 0);
+							if (u->speed == 0) Unit_SetSpeed(u, 255);
+							if (bestDist < 384) {
+								ext->rearmTimer += 3;
+								if (ext->rearmTimer >= 90) {
+									ext->ammo = ORNITHOPTER_MAX_AMMO;
+									ext->rearming = 0;
+									ext->rearmTimer = 0;
+									u->o.script.delay = 0;
+									Unit_SetAction(u, ACTION_STOP);
+								}
+							}
+						} else {
+							if (u->speed == 0) Unit_SetSpeed(u, 255);
+							ext->rearmTimer += 3;
+							if (ext->rearmTimer >= 180) {
+								ext->ammo = ORNITHOPTER_MAX_AMMO;
+								ext->rearming = 0;
+								ext->rearmTimer = 0;
+								u->o.script.delay = 0;
+								Unit_SetAction(u, ACTION_STOP);
+							}
+						}
+					}
+				}
+
+				/* Harvester anti-deadlock detection */
+				if (u->o.type == UNIT_HARVESTER && (u->actionID == ACTION_MOVE || u->actionID == ACTION_HARVEST)) {
+					uint16 curP = Tile_PackTile(u->o.position);
+					if (curP == ext->lastTilePacked && u->speed == 0 && u->actionID == ACTION_MOVE) {
+						if (ext->stuckCounter < 255) ext->stuckCounter++;
+						if (ext->stuckCounter >= 30) {
+							ext->stuckCounter = 0;
+							u->route[0] = 0xFF;
+							if (u->amount < 100 && Tools_Index_GetType(u->targetMove) == IT_TILE) {
+								uint16 altSpice = Map_SearchSpice(curP, 20);
+								if (altSpice != 0) {
+									Unit_SetDestination(u, Tools_Index_Encode(altSpice, IT_TILE));
+								}
+							}
+						}
+					} else {
+						ext->lastTilePacked = curP;
+						ext->stuckCounter = 0;
+					}
+				}
+
+				/* Attack-Move engagement & resumption */
+				if (ext->attackMoveActive) {
+					uint16 curP = Tile_PackTile(u->o.position);
+					uint16 distDest = Tile_GetDistancePacked(curP, ext->attackMoveTile);
+					if (distDest <= 1 && u->actionID == ACTION_MOVE) {
+						Balance_ClearAttackMove(u);
+					} else if (tickScript) {
+						if (u->actionID == ACTION_MOVE) {
+							uint16 savedOrigin = u->originEncoded;
+							u->originEncoded = Tools_Index_Encode(curP, IT_TILE);
+							uint16 enemyEnc = Unit_FindBestTargetEncoded(u, 2);
+							if (enemyEnc == 0) u->originEncoded = savedOrigin;
+							if (enemyEnc != 0) {
+								uint16 eDist = Tile_GetDistancePacked(curP, Tools_Index_GetPackedTile(enemyEnc));
+								if (eDist <= ui->fireDistance + 2) {
+									u->targetMove = 0;
+									u->currentDestination.x = 0;
+									u->currentDestination.y = 0;
+									Unit_SetSpeed(u, 0);
+									Unit_SetAction(u, ACTION_ATTACK);
+									Unit_SetTarget(u, enemyEnc);
+								}
+							}
+						} else if (u->actionID == ACTION_ATTACK) {
+							if (u->targetAttack == 0 || !Tools_Index_IsValid(u->targetAttack)) {
+								uint16 nextEnc = Unit_FindBestTargetEncoded(u, 1);
+								if (nextEnc != 0 && Tile_GetDistancePacked(curP, Tools_Index_GetPackedTile(nextEnc)) <= ui->fireDistance + 2) {
+									Unit_SetTarget(u, nextEnc);
+								} else if (distDest > 1) {
+									Unit_SetAction(u, ACTION_MOVE);
+									Unit_SetDestination(u, Tools_Index_Encode(ext->attackMoveTile, IT_TILE));
+								} else {
+									Balance_ClearAttackMove(u);
+								}
+							}
+						} else if (u->actionID == ACTION_GUARD || u->actionID == ACTION_AREA_GUARD) {
+							if (distDest > 1) {
+								Unit_SetAction(u, ACTION_MOVE);
+								Unit_SetDestination(u, Tools_Index_Encode(ext->attackMoveTile, IT_TILE));
+							} else {
+								Balance_ClearAttackMove(u);
+							}
+						}
+					}
+				}
+			}
+#endif
 			Unit_MovementTick(u);
 
 			if (u->fireDelay != 0) {
@@ -235,7 +388,11 @@ void GameLoop_Unit(void)
 			Unit_UpdateMap(2, u);
 		}
 
+#ifdef __3DS__
+		if (!Balance_IsEnabled() && tickDeviation) Unit_Deviation_Decrease(u, 1);
+#else
 		if (tickDeviation) Unit_Deviation_Decrease(u, 1);
+#endif
 
 		if (ui->movementType != MOVEMENT_WINGER && Object_GetByPackedTile(Tile_PackTile(u->o.position)) == NULL) Unit_UpdateMap(1, u);
 
@@ -411,7 +568,11 @@ Unit *Unit_Create(uint16 index, uint8 typeID, uint8 houseID, tile32 position, in
 	Unit_SetSpeed(u, 0);
 
 	u->o.position       = position;
+#ifdef __3DS__
+	u->o.hitpoints      = Balance_GetUnitMaxHPForHouse(typeID, houseID);
+#else
 	u->o.hitpoints      = ui->o.hitpoints;
+#endif
 	u->currentDestination.x = 0;
 	u->currentDestination.y = 0;
 	u->originEncoded    = 0x0000;
@@ -755,6 +916,14 @@ uint16 Unit_GetTargetUnitPriority(Unit *unit, Unit *target)
 
 	if (!target->o.flags.s.allocated) return 0;
 	if ((target->o.seenByHouses & (1 << Unit_GetHouseID(unit))) == 0) return 0;
+#ifdef __3DS__
+	if (!Balance_IsUnitVisibleToHouse(target, Unit_GetHouseID(unit))) return 0;
+	/* Stealthed Fremen hold fire until explicitly ordered to attack */
+	if (unit->o.index < UNIT_INDEX_MAX && g_unitExt[unit->o.index].isFremen &&
+	    g_unitExt[unit->o.index].isStealthed && unit->actionID != ACTION_ATTACK) {
+		return 0;
+	}
+#endif
 
 	if (House_AreAllied(Unit_GetHouseID(unit), Unit_GetHouseID(target))) return 0;
 
@@ -771,6 +940,10 @@ uint16 Unit_GetTargetUnitPriority(Unit *unit, Unit *target)
 	if (!Map_IsValidPosition(Tile_PackTile(target->o.position))) return 0;
 
 	distance = Tile_GetDistanceRoundedUp(unit->o.position, target->o.position);
+
+#ifdef __3DS__
+	if (Balance_IsEnabled() && unit->o.type == UNIT_LAUNCHER && Tile_GetDistance(unit->o.position, target->o.position) < (3 << 8)) return 0;
+#endif
 
 	if (!Map_IsValidPosition(Tile_PackTile(unit->o.position))) {
 		if (targetInfo->fireDistance >= distance) return 0;
@@ -1106,7 +1279,11 @@ bool Unit_StartMovement(Unit *unit)
 		if (g_table_landscapeInfo[type].letUnitWobble) unit->o.flags.s.isWobbling = true;
 	}
 
+#ifdef __3DS__
+	if ((Balance_GetUnitMaxHP(unit) / 2) > unit->o.hitpoints && ui->movementType != MOVEMENT_WINGER) speed -= speed / 4;
+#else
 	if ((ui->o.hitpoints / 2) > unit->o.hitpoints && ui->movementType != MOVEMENT_WINGER) speed -= speed / 4;
+#endif
 
 	Unit_SetSpeed(unit, speed);
 
@@ -1186,7 +1363,18 @@ bool Unit_Deviation_Decrease(Unit *unit, uint16 amount)
 	ui = &g_table_unitInfo[unit->o.type];
 
 	if (!ui->flags.isNormalUnit) return false;
-
+#ifdef __3DS__
+	if (Balance_IsEnabled()) {
+		/* Deviator takeover lasts at least 30s and only reverts when hit after lock expires */
+		if (unit->o.index < UNIT_INDEX_MAX && g_unitExt[unit->o.index].deviationLockTicks > 0) {
+			return false;
+		}
+		if (amount == 0) {
+			/* Revert on hit once 30s lock has expired */
+			amount = unit->deviated;
+		}
+	} else
+#endif
 	if (amount == 0) {
 		amount = g_table_houseInfo[unit->o.houseID].toughness;
 	}
@@ -1233,6 +1421,10 @@ void Unit_RemoveFog(Unit *unit)
 
 	if (fogUncoverRadius == 0) return;
 
+#ifdef __3DS__
+	fogUncoverRadius = Balance_AdjustSightRadius(fogUncoverRadius, Unit_GetHouseID(unit));
+#endif
+
 	Tile_RemoveFogInRadius(unit->o.position, fogUncoverRadius);
 }
 
@@ -1266,6 +1458,11 @@ bool Unit_Deviate(Unit *unit, uint16 probability, uint8 houseID)
 
 	unit->deviated = 120;
 	unit->deviatedHouse = houseID;
+#ifdef __3DS__
+	if (Balance_IsEnabled() && unit->o.index < UNIT_INDEX_MAX) {
+		g_unitExt[unit->o.index].deviationLockTicks = DEVIATOR_LOCK_TICKS;
+	}
+#endif
 
 	Unit_UpdateMap(2, unit);
 
@@ -1331,6 +1528,53 @@ bool Unit_Move(Unit *unit, uint16 distance)
 	d = Tile_GetDistance(newPosition, unit->currentDestination);
 	packed = Tile_PackTile(newPosition);
 
+#ifdef __3DS__
+	if (ui->flags.isTracked && d < (Balance_IsEnabled() ? 16 : 48)) {
+		Unit *u;
+		u = Unit_Get_ByPackedTile(packed);
+
+		/* Driving over a foot unit: dodge depends on terrain cover (45% on rock/concrete/rubble, 15% on open sand) */
+		if (u != NULL && g_table_unitInfo[u->o.type].movementType == MOVEMENT_FOOT && u->o.flags.s.allocated) {
+			bool dodged = false;
+			uint16 underType = Map_GetLandscapeType(packed);
+			bool hasCover = (underType == LST_ENTIRELY_ROCK || underType == LST_MOSTLY_ROCK ||
+			                 underType == LST_PARTIAL_ROCK || underType == LST_CONCRETE_SLAB ||
+			                 underType == LST_DESTROYED_WALL);
+			uint8 dodgeThreshold = hasCover ? 115 : 38;
+			if (Balance_IsEnabled() && Tools_Random_256() < dodgeThreshold) {
+				/* ~30% chance to sidestep to an adjacent free tile */
+				static const int8 dodgeDir[4][2] = {{1,0},{-1,0},{0,1},{0,-1}};
+				int cx = Tile_GetPackedX(packed), cy = Tile_GetPackedY(packed);
+				for (int di = 0; di < 4; di++) {
+					int nx = cx + dodgeDir[di][0], ny = cy + dodgeDir[di][1];
+					if (nx < 1 || ny < 1 || nx >= 63 || ny >= 63) continue;
+					uint16 np = Tile_PackXY((uint16)nx, (uint16)ny);
+					if (Map_IsValidPosition(np) && !g_map[np].hasUnit && !g_map[np].hasStructure &&
+					    Map_GetLandscapeType(np) != LST_WALL && Map_GetLandscapeType(np) != LST_ENTIRELY_MOUNTAIN) {
+						Unit_RemoveFromTile(u, packed);
+						u->o.position = Tile_Center(Tile_UnpackTile(np));
+						Unit_AddToTile(u, np);
+						Unit_UpdateMap(1, u);
+						dodged = true;
+						break;
+					}
+				}
+			}
+			if (!dodged) {
+				if (Balance_IsEnabled() && (u->o.type == UNIT_INFANTRY || u->o.type == UNIT_TROOPERS)) {
+					/* Squad takes heavy losses instead of instant full wipe */
+					u->o.type += 2;
+					u->o.hitpoints = g_table_unitInfo[u->o.type].o.hitpoints;
+					Unit_UpdateMap(2, u);
+				} else {
+					if (u == g_unitSelected) Unit_Select(NULL);
+					Unit_UntargetMe(u);
+					u->o.script.variables[1] = 1;
+					Unit_SetAction(u, ACTION_DIE);
+				}
+			}
+		} else {
+#else
 	if (ui->flags.isTracked && d < 48) {
 		Unit *u;
 		u = Unit_Get_ByPackedTile(packed);
@@ -1343,6 +1587,7 @@ bool Unit_Move(Unit *unit, uint16 distance)
 			u->o.script.variables[1] = 1;
 			Unit_SetAction(u, ACTION_DIE);
 		} else {
+#endif
 			uint16 type = Map_GetLandscapeType(packed);
 			/* Produce tracks in the sand */
 			if ((type == LST_NORMAL_SAND || type == LST_ENTIRELY_DUNE) && g_map[packed].overlayTileID == 0) {
@@ -1374,7 +1619,19 @@ bool Unit_Move(Unit *unit, uint16 distance)
 
 		if (u != NULL) {
 			if (!g_table_unitInfo[u->o.type].flags.sonicProtection) {
+#ifdef __3DS__
+				/* Disable Sonic Tank friendly fire; heavy tank armor absorbs 15% of sonic wave */
+				if (!Balance_IsEnabled() || !House_AreAllied(unit->o.houseID, Unit_GetHouseID(u))) {
+					uint16 uDmg = damage;
+					if (Balance_IsEnabled() &&
+					    (u->o.type == UNIT_TANK || u->o.type == UNIT_SIEGE_TANK || u->o.type == UNIT_DEVASTATOR)) {
+						uDmg = (uint16)((damage * 85u + 50u) / 100u);
+					}
+					Unit_Damage(u, uDmg, 0);
+				}
+#else
 				Unit_Damage(u, damage, 0);
+#endif
 			}
 		} else {
 			Structure *s;
@@ -1382,6 +1639,14 @@ bool Unit_Move(Unit *unit, uint16 distance)
 			s = Structure_Get_ByPackedTile(packed);
 
 			if (s != NULL) {
+#ifdef __3DS__
+				if (!Balance_IsEnabled() || !House_AreAllied(unit->o.houseID, s->o.houseID)) {
+					if (g_dune2_enhanced && s->o.houseID != g_playerHouseID && !House_AreAllied(unit->o.houseID, s->o.houseID)) {
+						Structure_HouseUnderAttack(s->o.houseID);
+					}
+					Structure_Damage(s, damage, 0);
+				}
+#else
 				/* ENHANCEMENT -- make sonic blast trigger counter attack, but
 				 * do not warn about base under attack (original behaviour). */
 				if (g_dune2_enhanced && s->o.houseID != g_playerHouseID && !House_AreAllied(unit->o.houseID, s->o.houseID)) {
@@ -1389,6 +1654,7 @@ bool Unit_Move(Unit *unit, uint16 distance)
 				}
 
 				Structure_Damage(s, damage, 0);
+#endif
 			} else {
 				if (Map_GetLandscapeType(packed) == LST_WALL && g_table_structureInfo[STRUCTURE_WALL].o.hitpoints > damage) Tools_Random_256();
 			}
@@ -1406,7 +1672,7 @@ bool Unit_Move(Unit *unit, uint16 distance)
 			uint16 type = Map_GetLandscapeType(Tile_PackTile(newPosition));
 			if (type == LST_WALL || type == LST_STRUCTURE) {
 				if (Tools_Index_GetType(unit->originEncoded) == IT_STRUCTURE) {
-					if (g_map[Tile_PackTile(newPosition)].houseID == unit->o.houseID) {
+					if (House_AreAllied(g_map[Tile_PackTile(newPosition)].houseID, unit->o.houseID)) {
 						type = LST_NORMAL_SAND;
 					}
 				}
@@ -1466,19 +1732,59 @@ bool Unit_Move(Unit *unit, uint16 distance)
 				}
 
 				if (unit->o.type == UNIT_SABOTEUR) {
-					bool detonate = (Map_GetLandscapeType(Tile_PackTile(newPosition)) == LST_WALL);
-
-					if (!detonate) {
-						/* ENHANCEMENT -- Saboteurs tend to forget their goal, depending on terrain and game speed: to blow up on reaching their destination. */
-						if (g_dune2_enhanced) {
-							detonate = (unit->targetMove != 0 && Tile_GetDistance(newPosition, Tools_Index_GetTile(unit->targetMove)) < 16);
-						} else {
-							detonate = (unit->targetMove != 0 && Tile_GetDistance(unit->o.position, Tools_Index_GetTile(unit->targetMove)) < 32);
+					uint16 newP = Tile_PackTile(newPosition);
+					bool detonate = false;
+#ifdef __3DS__
+					if (Balance_IsEnabled()) {
+						/* Detonate ONLY on enemy wall, or when explicitly sabotaging / targeting an enemy structure or unit.
+						 * Plain Move orders to empty ground let the player sneak around enemy bases without self-destructing! */
+						if (Map_GetLandscapeType(newP) == LST_WALL && !House_AreAllied(g_map[newP].houseID, Unit_GetHouseID(unit))) {
+							detonate = true;
+						} else if (unit->targetMove != 0 && Tile_GetDistance(newPosition, Tools_Index_GetTile(unit->targetMove)) < 32) {
+							IndexType tt = Tools_Index_GetType(unit->targetMove);
+							Structure *ts = (tt == IT_STRUCTURE) ? Tools_Index_GetStructure(unit->targetMove) : Structure_Get_ByPackedTile(newP);
+							Unit *tu = (tt == IT_UNIT) ? Tools_Index_GetUnit(unit->targetMove) : Unit_Get_ByPackedTile(newP);
+							if (ts != NULL && !House_AreAllied(ts->o.houseID, Unit_GetHouseID(unit))) {
+								detonate = true;
+							} else if (tu != NULL && tu != unit && !House_AreAllied(Unit_GetHouseID(tu), Unit_GetHouseID(unit))) {
+								detonate = true;
+							} else if (unit->actionID == ACTION_SABOTAGE && tt != IT_TILE) {
+								detonate = true;
+							}
+						}
+					} else
+#endif
+					{
+						detonate = (Map_GetLandscapeType(newP) == LST_WALL);
+						if (!detonate) {
+							/* ENHANCEMENT -- Saboteurs tend to forget their goal, depending on terrain and game speed: to blow up on reaching their destination. */
+							if (g_dune2_enhanced) {
+								detonate = (unit->targetMove != 0 && Tile_GetDistance(newPosition, Tools_Index_GetTile(unit->targetMove)) < 16);
+							} else {
+								detonate = (unit->targetMove != 0 && Tile_GetDistance(unit->o.position, Tools_Index_GetTile(unit->targetMove)) < 32);
+							}
 						}
 					}
-					
+
 					if (detonate) {
+#ifdef __3DS__
+						if (Balance_IsEnabled()) {
+							Structure *sabTarget = Structure_Get_ByPackedTile(newP);
+							if (sabTarget == NULL && unit->targetMove != 0) {
+								sabTarget = Structure_Get_ByPackedTile(Tools_Index_GetPackedTile(unit->targetMove));
+							}
+							if (sabTarget != NULL && !House_AreAllied(sabTarget->o.houseID, Unit_GetHouseID(unit))) {
+								Balance_SaboteurDetonateOnStructure(unit, sabTarget);
+							} else {
+								Map_MakeExplosion(EXPLOSION_SABOTEUR_DEATH, newPosition, 500, 0);
+								Balance_SaboteurSplash(newPosition, Unit_GetHouseID(unit), NULL);
+							}
+						} else {
+							Map_MakeExplosion(EXPLOSION_SABOTEUR_DEATH, newPosition, 500, 0);
+						}
+#else
 						Map_MakeExplosion(EXPLOSION_SABOTEUR_DEATH, newPosition, 500, 0);
+#endif
 
 						Unit_Remove(unit);
 						return true;
@@ -1582,7 +1888,11 @@ bool Unit_Damage(Unit *unit, uint16 damage, uint16 range)
 		Unit_SetAction(unit, ACTION_ATTACK);
 	}
 
+#ifdef __3DS__
+	if (unit->o.hitpoints >= Balance_GetUnitMaxHP(unit) / 2) return false;
+#else
 	if (unit->o.hitpoints >= ui->o.hitpoints / 2) return false;
+#endif
 
 	if (unit->o.type == UNIT_SANDWORM) {
 		Unit_SetAction(unit, ACTION_DIE);
@@ -1595,9 +1905,16 @@ bool Unit_Damage(Unit *unit, uint16 damage, uint16 range)
 
 		Unit_UpdateMap(2, unit);
 
+#ifdef __3DS__
+		if (!(Balance_IsEnabled() && unit->o.index < UNIT_INDEX_MAX && g_unitExt[unit->o.index].isFremen) &&
+		    Tools_Random_256() < g_table_houseInfo[unit->o.houseID].toughness) {
+			Unit_SetAction(unit, ACTION_RETREAT);
+		}
+#else
 		if (Tools_Random_256() < g_table_houseInfo[unit->o.houseID].toughness) {
 			Unit_SetAction(unit, ACTION_RETREAT);
 		}
+#endif
 	}
 
 	if (ui->movementType != MOVEMENT_TRACKED && ui->movementType != MOVEMENT_HARVESTER && ui->movementType != MOVEMENT_WHEELED) return false;
@@ -1936,6 +2253,9 @@ void Unit_SetSpeed(Unit *unit, uint16 speed)
 
 	unit->movingSpeed = speed & 0xFF;
 	speed = g_table_unitInfo[unit->o.type].movingSpeedFactor * speed / 256;
+#ifdef __3DS__
+	speed = Balance_AdjustUnitSpeed(unit, speed);
+#endif
 
 	/* Units in the air don't feel the effect of gameSpeed */
 	if (g_table_unitInfo[unit->o.type].movementType != MOVEMENT_WINGER) {
@@ -1999,6 +2319,16 @@ Unit *Unit_CreateBullet(tile32 position, UnitType type, uint8 houseID, uint16 da
 			if (ui->flags.notAccurate) {
 				bullet->currentDestination = Tile_MoveByRandom(tile, (Tools_Random_256() & 0xF) != 0 ? Tile_GetDistance(position, tile) / 256 + 8 : Tools_Random_256() + 8, false);
 			}
+#ifdef __3DS__
+			/* Launcher rockets struggle to hit fast-moving Trikes/Quads */
+			if (Balance_IsEnabled() && type == UNIT_MISSILE_ROCKET) {
+				Unit *tu = Tools_Index_GetUnit(target);
+				if (tu != NULL && tu->speed > 0 &&
+				    (tu->o.type == UNIT_TRIKE || tu->o.type == UNIT_RAIDER_TRIKE || tu->o.type == UNIT_QUAD)) {
+					bullet->currentDestination = Tile_MoveByRandom(tile, 220, false);
+				}
+			}
+#endif
 
 			bullet->fireDelay = ui->fireDistance & 0xFF;
 
@@ -2032,6 +2362,24 @@ Unit *Unit_CreateBullet(tile32 position, UnitType type, uint8 houseID, uint16 da
 			}
 
 			bullet->currentDestination = tile;
+#ifdef __3DS__
+			/* Heavy tanks (Siege Tank, Devastator) are inaccurate while moving; Siege Tank also struggles vs fast targets */
+			if (Balance_IsEnabled() && type == UNIT_BULLET && g_scriptCurrentUnit != NULL) {
+				uint8 shooterType = g_scriptCurrentUnit->o.type;
+				bool isHeavy = (shooterType == UNIT_SIEGE_TANK || shooterType == UNIT_DEVASTATOR);
+				bool shooterMoving = (g_scriptCurrentUnit->o.index < UNIT_INDEX_MAX &&
+				                      g_unitExt[g_scriptCurrentUnit->o.index].stationaryTicks < 18);
+				if (isHeavy && shooterMoving) {
+					bullet->currentDestination = Tile_MoveByRandom(tile, 90, false);
+				} else if (shooterType == UNIT_SIEGE_TANK) {
+					Unit *tu = Tools_Index_GetUnit(target);
+					if (tu != NULL && tu->speed > 0 &&
+					    (tu->o.type == UNIT_TRIKE || tu->o.type == UNIT_RAIDER_TRIKE || tu->o.type == UNIT_QUAD)) {
+						bullet->currentDestination = Tile_MoveByRandom(tile, 120, false);
+					}
+				}
+			}
+#endif
 			bullet->o.hitpoints = damage;
 
 			if (damage > 15) bullet->o.flags.s.bulletIsBig = true;
@@ -2063,6 +2411,16 @@ void Unit_DisplayStatusText(Unit *unit)
 
 	if (unit->o.type == UNIT_SANDWORM) {
 		snprintf(buffer, sizeof(buffer), "%s", String_Get_ByIndex(ui->o.stringID_abbrev));
+#ifdef __3DS__
+	} else if (unit->o.index < UNIT_INDEX_MAX && g_unitExt[unit->o.index].isFremen) {
+		const char *houseName = g_table_houseInfo[Unit_GetHouseID(unit)].name;
+		const char *fremenName = (g_config.language == LANGUAGE_LITHUANIAN) ? "Fremenai" : "Fremen";
+		if (g_config.language == LANGUAGE_FRENCH) {
+			snprintf(buffer, sizeof(buffer), "%s %s", fremenName, houseName);
+		} else {
+			snprintf(buffer, sizeof(buffer), "%s %s", houseName, fremenName);
+		}
+#endif
 	} else {
 		const char *houseName = g_table_houseInfo[Unit_GetHouseID(unit)].name;
 		if (g_config.language == LANGUAGE_FRENCH) {
@@ -2151,6 +2509,23 @@ Unit *Unit_CallUnitByType(UnitType type, uint8 houseID, uint16 target, bool crea
 	find.type    = type;
 	find.index   = 0xFFFF;
 
+#ifdef __3DS__
+	{
+		tile32 targetPos = Tools_Index_GetTile(target);
+		uint16 bestDist = 0xFFFF;
+		while (true) {
+			Unit *u = Unit_Find(&find);
+			if (u == NULL) break;
+			if (u->o.linkedID != 0xFF) continue;
+			if (u->targetMove != 0) continue;
+			uint16 d = Tile_GetDistance(u->o.position, targetPos);
+			if (d < bestDist) {
+				bestDist = d;
+				unit = u;
+			}
+		}
+	}
+#else
 	while (true) {
 		Unit *u;
 
@@ -2160,6 +2535,7 @@ Unit *Unit_CallUnitByType(UnitType type, uint8 houseID, uint16 target, bool crea
 		if (u->targetMove != 0) continue;
 		unit = u;
 	}
+#endif
 
 	if (createCarryall && unit == NULL && type == UNIT_CARRYALL) {
 		tile32 position;
@@ -2220,15 +2596,20 @@ void Unit_EnterStructure(Unit *unit, Structure *s)
 
 		if (s->o.type == STRUCTURE_REPAIR) {
 			uint16 countDown;
-
-			countDown = ((ui->o.hitpoints - unit->o.hitpoints) * 256 / ui->o.hitpoints) * (ui->o.buildTime << 6) / 256;
+#ifdef __3DS__
+			uint16 maxHP = Balance_GetUnitMaxHP(unit);
+			if (unit->o.index < UNIT_INDEX_MAX) g_unitExt[unit->o.index].repairRequested = 0;
+#else
+			uint16 maxHP = ui->o.hitpoints;
+#endif
+			countDown = ((maxHP > unit->o.hitpoints ? (maxHP - unit->o.hitpoints) : 0) * 256 / maxHP) * (ui->o.buildTime << 6) / 256;
 
 			if (countDown > 1) {
 				s->countDown = countDown;
 			} else {
 				s->countDown = 1;
 			}
-			unit->o.hitpoints = ui->o.hitpoints;
+			unit->o.hitpoints = maxHP;
 			unit->o.flags.s.isSmoking = false;
 			unit->spriteOffset = 0;
 		}
@@ -2238,7 +2619,15 @@ void Unit_EnterStructure(Unit *unit, Structure *s)
 	}
 
 	if (unit->o.type == UNIT_SABOTEUR) {
+#ifdef __3DS__
+		if (Balance_IsEnabled()) {
+			Balance_SaboteurDetonateOnStructure(unit, s);
+		} else {
+			Structure_Damage(s, 500, 1);
+		}
+#else
 		Structure_Damage(s, 500, 1);
+#endif
 		Unit_Remove(unit);
 		return;
 	}
@@ -2396,6 +2785,17 @@ int16 Unit_GetTileEnterScore(Unit *unit, uint16 packed, uint16 orient8)
 
 	/* 'Invert' the speed to get a rough estimate of the time taken. */
 	res ^= 0xFF;
+
+#ifdef __3DS__
+	/* Discourage Harvesters from routing through enemy bases and turret fire */
+	if (Balance_IsEnabled() && unit->o.type == UNIT_HARVESTER) {
+		uint16 danger = Balance_GetTileDanger(packed, Unit_GetHouseID(unit));
+		if (danger > 0) {
+			uint32 boosted = (uint32)res + (uint32)danger;
+			res = (boosted > 255u) ? 255u : (uint16)boosted;
+		}
+	}
+#endif
 
 	return (int16)res;
 }
@@ -2590,6 +2990,9 @@ uint16 Unit_GetTargetStructurePriority(Unit *unit, Structure *target)
 	si = &g_table_structureInfo[target->o.type];
 	priority = si->o.priorityBuild + si->o.priorityTarget;
 	distance = Tile_GetDistanceRoundedUp(unit->o.position, target->o.position);
+#ifdef __3DS__
+	if (Balance_IsEnabled() && unit->o.type == UNIT_LAUNCHER && Tile_GetDistance(unit->o.position, target->o.position) < (3 << 8)) return 0;
+#endif
 	if (distance != 0) priority /= distance;
 
 	return min(priority, 32000);
@@ -2606,7 +3009,12 @@ void Unit_LaunchHouseMissile(uint16 packed)
 	h = House_Get_ByIndex(g_unitHouseMissile->o.houseID);
 
 	tile = Tile_UnpackTile(packed);
+#ifdef __3DS__
+	/* Higher accuracy for Harkonnen Death Hand missile in Enhanced mode */
+	tile = Tile_MoveByRandom(tile, Balance_IsEnabled() ? 48 : 160, false);
+#else
 	tile = Tile_MoveByRandom(tile, 160, false);
+#endif
 
 	packed = Tile_PackTile(tile);
 
@@ -2618,7 +3026,7 @@ void Unit_LaunchHouseMissile(uint16 packed)
 		find.type    = STRUCTURE_PALACE;
 		find.index   = 0xFFFF;
 		for (Structure *ps = Structure_Find(&find); ps != NULL; ps = Structure_Find(&find)) {
-			ps->countDown = g_table_houseInfo[g_unitHouseMissile->o.houseID].specialCountDown;
+			ps->countDown = Balance_GetSpecialCountDown(g_unitHouseMissile->o.houseID);
 		}
 	}
 #endif
@@ -2726,6 +3134,16 @@ void Unit_HouseUnitCount_Add(Unit *unit, uint8 houseID)
 
 	if (houseID == g_playerHouseID && g_selectionType != SELECTIONTYPE_MENTAT) {
 		if (unit->o.type == UNIT_SANDWORM) {
+#ifdef __3DS__
+			if (Balance_IsEnabled()) {
+				if (Balance_OnSandwormSpotted(unit)) {
+					if (g_musicInBattle == 0) g_musicInBattle = 1;
+					if (g_config.language == LANGUAGE_ENGLISH) {
+						GUI_DisplayHint(STR_WARNING_SANDWORMS_SHAIHULUD_ROAM_DUNE_DEVOURING_ANYTHING_ON_THE_SAND, 105);
+					}
+				}
+			} else
+#endif
 			if (hp->timerSandwormAttack == 0) {
 				if (g_musicInBattle == 0) g_musicInBattle = 1;
 

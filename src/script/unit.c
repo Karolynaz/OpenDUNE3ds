@@ -11,6 +11,9 @@
 
 #include "../animation.h"
 #include "../audio/sound.h"
+#ifdef __3DS__
+#include "../balance_3ds.h"
+#endif
 #include "../config.h"
 #include "../explosion.h"
 #include "../gui/gui.h"
@@ -608,6 +611,21 @@ uint16 Script_Unit_Fire(ScriptEngine *script)
 
 	if ((int16)(ui->fireDistance << 8) < (int16)distance) return 0;
 
+#ifdef __3DS__
+	if (Balance_IsEnabled()) {
+		/* Launcher minimum firing range: cannot shoot targets closer than 3 tiles */
+		if (u->o.type == UNIT_LAUNCHER && (int16)distance < (3 << 8)) return 0;
+
+		/* Ornithopter limited ammo: must return to High Tech Factory to rearm when empty */
+		if (u->o.type == UNIT_ORNITHOPTER && u->o.index < UNIT_INDEX_MAX) {
+			if (g_unitExt[u->o.index].rearming || g_unitExt[u->o.index].ammo == 0) {
+				g_unitExt[u->o.index].rearming = 1;
+				return 0;
+			}
+		}
+	}
+#endif
+
 	if (u->o.type != UNIT_SANDWORM && (Tools_Index_GetType(target) != IT_UNIT || g_table_unitInfo[Tools_Index_GetUnit(target)->o.type].movementType != MOVEMENT_WINGER)) {
 		int16 diff = 0;
 		int8 orientation;
@@ -623,9 +641,37 @@ uint16 Script_Unit_Fire(ScriptEngine *script)
 	damage = ui->damage;
 	typeID = ui->bulletType;
 
-	fireTwice = ui->flags.firesTwice && u->o.hitpoints > ui->o.hitpoints / 2;
+	bool targetIsAir = false;
+	if (Tools_Index_GetType(target) == IT_UNIT) {
+		Unit *tu = Tools_Index_GetUnit(target);
+		if (tu != NULL && g_table_unitInfo[tu->o.type].movementType == MOVEMENT_WINGER) targetIsAir = true;
+	}
 
-	if ((u->o.type == UNIT_TROOPERS || u->o.type == UNIT_TROOPER) && (int16)distance > 512) typeID = UNIT_MISSILE_TROOPER;
+#ifdef __3DS__
+	fireTwice = ui->flags.firesTwice && u->o.hitpoints > Balance_GetUnitMaxHP(u) / 2;
+	damage = Balance_AdjustUnitFireDamage(u, damage);
+
+	/* Fremen fire rocket launchers with +20% damage over regular Troopers and uncloak on fire */
+	if (Balance_IsEnabled() && u->o.index < UNIT_INDEX_MAX && g_unitExt[u->o.index].isFremen) {
+		typeID = UNIT_MISSILE_TROOPER;
+		damage = (uint16)(((uint32)damage * 120u + 50u) / 100u);
+		if (g_unitExt[u->o.index].isStealthed) {
+			g_unitExt[u->o.index].isStealthed = 0;
+			Unit_UpdateMap(2, u);
+		}
+	} else
+#else
+	fireTwice = ui->flags.firesTwice && u->o.hitpoints > ui->o.hitpoints / 2;
+#endif
+	if ((u->o.type == UNIT_TROOPERS || u->o.type == UNIT_TROOPER) && ((int16)distance > 512 || targetIsAir)) {
+		typeID = UNIT_MISSILE_TROOPER;
+	}
+#ifdef __3DS__
+	else if (Balance_IsEnabled() && typeID == UNIT_BULLET && (u->o.type == UNIT_TROOPERS || u->o.type == UNIT_TROOPER)) {
+		/* Close-range SMG fire (<=2 tiles) uses standard 5 bullet damage rather than 8 rocket base */
+		damage = 5;
+	}
+#endif
 
 	switch (typeID) {
 		case UNIT_SANDWORM: {
@@ -674,13 +720,34 @@ uint16 Script_Unit_Fire(ScriptEngine *script)
 
 			Voice_PlayAtTile(ui->bulletSound, u->o.position);
 
+#ifdef __3DS__
+			if (Balance_IsEnabled()) {
+				if (u->o.type == UNIT_ORNITHOPTER && u->o.index < UNIT_INDEX_MAX) {
+					if (g_unitExt[u->o.index].ammo > 0) g_unitExt[u->o.index].ammo--;
+					if (g_unitExt[u->o.index].ammo == 0) {
+						g_unitExt[u->o.index].rearming = 1;
+						g_unitExt[u->o.index].rearmTimer = 0;
+					}
+				}
+			} else {
+				Unit_Deviation_Decrease(u, 20);
+			}
+#else
 			Unit_Deviation_Decrease(u, 20);
+#endif
 		} break;
 
 		default: break;
 	}
 
 	u->fireDelay = Tools_AdjustToGameSpeed(ui->fireDelay * 2, 1, 0xFFFF, true);
+#ifdef __3DS__
+	/* Heavy tanks fire slower while moving; maximum fire rate & accuracy when stationary */
+	if (Balance_IsEnabled() && (u->o.type == UNIT_SIEGE_TANK || u->o.type == UNIT_DEVASTATOR) &&
+	    u->o.index < UNIT_INDEX_MAX && g_unitExt[u->o.index].stationaryTicks < 18) {
+		u->fireDelay = (uint16)min(0xFFFFu, ((uint32)u->fireDelay * 125u) / 100u);
+	}
+#endif
 
 	if (fireTwice) {
 		u->o.flags.s.fireTwiceFlip = !u->o.flags.s.fireTwiceFlip;

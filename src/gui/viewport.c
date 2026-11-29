@@ -11,6 +11,9 @@
 #include "widget.h"
 #include "../audio/driver.h"
 #include "../audio/sound.h"
+#ifdef __3DS__
+#include "../balance_3ds.h"
+#endif
 #include "../config.h"
 #include "../explosion.h"
 #include "../gfx.h"
@@ -496,6 +499,21 @@ void GUI_Widget_Viewport_Draw(bool forceRedraw, bool hasScrolled, bool drawToMai
 			u->o.flags.s.isDirty = false;
 
 			if (!g_map[packed].isUnveiled && !g_debugScenario) continue;
+#ifdef __3DS__
+			bool stealthEnemyShimmer = false;
+			bool stealthOwnHalfTransp = false;
+			if (!g_debugScenario && Balance_IsEnabled() && u->o.index < UNIT_INDEX_MAX && g_unitExt[u->o.index].isStealthed) {
+				if (House_AreAllied(Unit_GetHouseID(u), g_playerHouseID)) {
+					stealthOwnHalfTransp = true;
+				} else if (!Balance_IsUnitVisibleToHouse(u, g_playerHouseID)) {
+					if (u->speed > 0) {
+						stealthEnemyShimmer = true;
+					} else {
+						continue;
+					}
+				}
+			}
+#endif
 
 			ui = &g_table_unitInfo[u->o.type];
 
@@ -547,10 +565,32 @@ void GUI_Widget_Viewport_Draw(bool forceRedraw, bool hasScrolled, bool drawToMai
 
 			if (u->o.type != UNIT_SANDWORM && u->o.flags.s.isHighlighted) spriteFlags |= DRAWSPRITE_FLAG_REMAP;
 			if (ui->o.flags.blurTile) spriteFlags |= DRAWSPRITE_FLAG_BLUR;
+#ifdef __3DS__
+			if (stealthOwnHalfTransp) {
+				spriteFlags |= DRAWSPRITE_FLAG_HALFTRANSP;
+			} else if (stealthEnemyShimmer) {
+				spriteFlags |= DRAWSPRITE_FLAG_BLUR;
+			}
+#endif
 
 			spriteFlags |= DRAWSPRITE_FLAG_WIDGETPOS | DRAWSPRITE_FLAG_CENTER;
 
 			if (GUI_Widget_Viewport_GetSprite_HousePalette(g_sprites[index], (u->deviated != 0) ? u->deviatedHouse : Unit_GetHouseID(u), paletteHouse)) {
+#ifdef __3DS__
+				/* Render Atreides Fremen in distinct dark stillsuit tones */
+				if (u->o.index < UNIT_INDEX_MAX && g_unitExt[u->o.index].isFremen) {
+					static const uint8 fremenDark[9] = { 12, 13, 13, 14, 14, 197, 198, 198, 12 };
+					const uint8 *spr = g_sprites[index];
+					if (spr != NULL && (spr[0] & 0x1) != 0) {
+						for (int pi = 0; pi < 16; pi++) {
+							uint8 orig = spr[10 + pi];
+							if (orig >= 0x90 && orig <= 0x98) {
+								paletteHouse[pi] = fremenDark[orig - 0x90];
+							}
+						}
+					}
+				}
+#endif
 				spriteFlags |= DRAWSPRITE_FLAG_PAL;
 				GUI_DrawSprite(SCREEN_ACTIVE, g_sprites[index], x, y, 2, spriteFlags, paletteHouse, g_paletteMapping2, 1);
 			} else {

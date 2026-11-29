@@ -6,6 +6,9 @@
 #include "script.h"
 
 #include "../audio/sound.h"
+#ifdef __3DS__
+#include "../balance_3ds.h"
+#endif
 #include "../config.h"
 #include "../explosion.h"
 #include "../gui/gui.h"
@@ -144,8 +147,14 @@ uint16 Script_Structure_RefineSpice(ScriptEngine *script)
 	}
 
 	h = House_Get_ByIndex(s->o.houseID);
-	h->credits += creditsStep;
 	u->amount -= harvesterStep;
+#ifdef __3DS__
+	if (!Balance_RefineSpiceCheckLoan(s, u, creditsStep)) {
+		h->credits += creditsStep;
+	}
+#else
+	h->credits += creditsStep;
+#endif
 
 	if (u->amount == 0) u->o.flags.s.inTransport = false;
 	s->o.script.delay = 6;
@@ -314,6 +323,14 @@ uint16 Script_Structure_FindTargetUnit(ScriptEngine *script)
 	distanceCurrent = 32000;
 	u = NULL;
 
+#ifdef __3DS__
+	/* Low-power defense balance: Rocket Turrets completely shut off when power is insufficient */
+	if (Balance_IsEnabled() && s->o.type == STRUCTURE_ROCKET_TURRET) {
+		House *sh = House_Get_ByIndex(s->o.houseID);
+		if (sh != NULL && sh->powerProduction < sh->powerUsage) return IT_NONE;
+	}
+#endif
+
 	find.houseID = HOUSE_INVALID;
 	find.index   = 0xFFFF;
 	find.type    = 0xFFFF;
@@ -339,6 +356,22 @@ uint16 Script_Structure_FindTargetUnit(ScriptEngine *script)
 		}
 
 		distance = Tile_GetDistance(uf->o.position, position);
+#ifdef __3DS__
+		if (Balance_IsEnabled()) {
+			/* Rocket Turret cannot shoot infantry or fast light vehicles at close range */
+			if (s->o.type == STRUCTURE_ROCKET_TURRET && uf->o.type != UNIT_ORNITHOPTER) {
+				bool isSmallFast = (g_table_unitInfo[uf->o.type].movementType == MOVEMENT_FOOT ||
+				                    uf->o.type == UNIT_TRIKE || uf->o.type == UNIT_RAIDER_TRIKE || uf->o.type == UNIT_QUAD);
+				if (isSmallFast && distance < 0x400) continue;
+				if (distance < 0x280) continue;
+			}
+			/* Turrets detect stealthed units when they enter turret detection range */
+			if (uf->o.index < UNIT_INDEX_MAX && g_unitExt[uf->o.index].isStealthed) {
+				uint16 detectDist = (s->o.type == STRUCTURE_ROCKET_TURRET) ? 0x700 : 0x500;
+				if (distance > detectDist && !Balance_IsUnitVisibleToHouse(uf, s->o.houseID)) continue;
+			}
+		}
+#endif
 		if (distance >= distanceCurrent) continue;
 
 		if (g_dune2_enhanced) {
@@ -388,6 +421,12 @@ uint16 Script_Structure_RotateTurret(ScriptEngine *script)
 	if (encoded == 0) return 0;
 
 	s      = g_scriptCurrentStructure;
+#ifdef __3DS__
+	if (Balance_IsEnabled() && s->o.type == STRUCTURE_ROCKET_TURRET) {
+		House *sh = House_Get_ByIndex(s->o.houseID);
+		if (sh != NULL && sh->powerProduction < sh->powerUsage) return 0;
+	}
+#endif
 	lookAt = Tools_Index_GetTile(encoded);
 	tile   = &g_map[Tile_PackTile(s->o.position)];
 
@@ -525,6 +564,33 @@ uint16 Script_Structure_Fire(ScriptEngine *script)
 	target = script->variables[2];
 	if (target == 0) return 0;
 
+#ifdef __3DS__
+	if (Balance_IsEnabled()) {
+		House *sh = House_Get_ByIndex(s->o.houseID);
+		bool lowPower = (sh != NULL && sh->powerProduction < sh->powerUsage);
+
+		if (s->o.type == STRUCTURE_ROCKET_TURRET) {
+			if (lowPower) return 0;
+			uint16 tDist = Tile_GetDistance(Tools_Index_GetTile(target), s->o.position);
+			Unit *tu = Tools_Index_GetUnit(target);
+			if (tu != NULL && tu->o.type != UNIT_ORNITHOPTER) {
+				bool isSmallFast = (g_table_unitInfo[tu->o.type].movementType == MOVEMENT_FOOT ||
+				                    tu->o.type == UNIT_TRIKE || tu->o.type == UNIT_RAIDER_TRIKE || tu->o.type == UNIT_QUAD);
+				if ((isSmallFast && tDist < 0x400) || tDist < 0x280) return 0;
+			}
+			type      = UNIT_MISSILE_TURRET;
+			damage    = 30;
+			fireDelay = Tools_AdjustToGameSpeed(g_table_unitInfo[UNIT_LAUNCHER].fireDelay, 1, 0xFFFF, true);
+		} else {
+			type      = UNIT_BULLET;
+			damage    = 20;
+			/* Gun Turret fires faster at normal power, 2x slower under low power */
+			uint16 baseDelay = (g_table_unitInfo[UNIT_TANK].fireDelay * 65u) / 100u;
+			fireDelay = Tools_AdjustToGameSpeed(baseDelay, 1, 0xFFFF, true);
+			if (lowPower) fireDelay = (fireDelay > 0x7FFFu) ? 0xFFFFu : (uint16)(fireDelay * 2u);
+		}
+	} else
+#endif
 	if (s->o.type == STRUCTURE_ROCKET_TURRET && Tile_GetDistance(Tools_Index_GetTile(target), s->o.position) >= 0x300) {
 		type      = UNIT_MISSILE_TURRET;
 		damage    = 30;

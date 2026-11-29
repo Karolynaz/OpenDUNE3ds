@@ -232,12 +232,28 @@ static FileInfoLinkedElem *s_files_in_root = NULL;
 
 typedef struct PakFileInfoLinkedElem {
 	struct PakFileInfoLinkedElem *next;
+	struct PakFileInfoLinkedElem *hashNext;
 	FileInfo *pak;
 	FileInfo info;
 	char filenamebuffer[1];
 } PakFileInfoLinkedElem;
 
 static PakFileInfoLinkedElem *s_files_in_pak = NULL;
+
+#define PAK_HASH_BUCKETS 256
+static PakFileInfoLinkedElem *s_pakHash[PAK_HASH_BUCKETS];
+
+static uint8 File_HashName8(const char *filename)
+{
+	uint32 h = 2166136261u;
+	while (*filename) {
+		unsigned char c = (unsigned char)*filename++;
+		if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+		h ^= c;
+		h *= 16777619u;
+	}
+	return (uint8)(h ^ (h >> 8) ^ (h >> 16));
+}
 
 /**
  * Find the FileInfo for the given filename.
@@ -257,8 +273,9 @@ static FileInfo *FileInfo_Find_ByName(const char *filename, FileInfo **pakInfo)
 		}
 	}
 	{
+		uint8 bucket = File_HashName8(filename);
 		PakFileInfoLinkedElem *e;
-		for (e = s_files_in_pak; e != NULL; e = e->next) {
+		for (e = s_pakHash[bucket]; e != NULL; e = e->hashNext) {
 			if (!strcasecmp(e->info.filename, filename)) {
 				if (pakInfo) *pakInfo = e->pak;
 				return &e->info;
@@ -408,6 +425,11 @@ static FileInfo *_File_Init_AddFileInPak(const char *filename, uint32 filesize, 
 		return NULL;
 	}
 	new->next = s_files_in_pak;
+	{
+		uint8 bucket = File_HashName8(filename);
+		new->hashNext = s_pakHash[bucket];
+		s_pakHash[bucket] = new;
+	}
 	new->pak = pakInfo;
 	memset(&new->info, 0, sizeof(FileInfo));
 	memcpy(new->filenamebuffer, filename, strlen(filename) + 1);
@@ -724,6 +746,7 @@ void File_Uninit(void)
 		s_files_in_pak = e->next;
 		free(e);
 	}
+	memset(s_pakHash, 0, sizeof(s_pakHash));
 #if defined(__3DS__) && !defined(__NDS__)
 	romfsExit();
 #endif

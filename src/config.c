@@ -12,7 +12,7 @@
 #include "file.h"
 #include "string.h"
 
-GameCfg g_gameConfig = { .music = 1, .sounds = 1, .gameSpeed = 4, .hints = 1, .cursorSpeed = 2, .scrollSpeed = 2 };
+GameCfg g_gameConfig = { .music = 1, .sounds = 1, .gameSpeed = 4, .hints = 1, .cursorSpeed = 2, .scrollSpeed = 2, .enhancedBalance = 1 };
 DuneCfg g_config;
 bool g_enableSoundMusic = true;
 bool g_enableVoices = true;
@@ -137,6 +137,11 @@ bool GameOptions_Load(void)
 	} else {
 		g_gameConfig.scrollSpeed = 2;
 	}
+	if (size >= 16) {
+		g_gameConfig.enhancedBalance = File_Read_LE16(index) ? 1 : 0;
+	} else {
+		g_gameConfig.enhancedBalance = 1;
+	}
 
 	File_Close(index);
 
@@ -161,6 +166,7 @@ void GameOptions_Save(void)
 	File_Write_LE16(index, g_gameConfig.autoScroll);
 	File_Write_LE16(index, g_gameConfig.cursorSpeed);
 	File_Write_LE16(index, g_gameConfig.scrollSpeed);
+	File_Write_LE16(index, g_gameConfig.enhancedBalance);
 
 	File_Close(index);
 

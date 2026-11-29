@@ -17,6 +17,7 @@
 #ifdef __3DS__
 #include "gui_3ds.h"
 #include "../unit_3ds.h"
+#include "../balance_3ds.h"
 #endif
 
 #include "font.h"
@@ -1312,40 +1313,75 @@ void GUI_DrawSprite(Screen screenID, const uint8 *sprite, int16 posX, int16 posY
 #endif
 
 		if (spriteWidth != 0) {
+			bool halfTransp = (flags & DRAWSPRITE_FLAG_HALFTRANSP) != 0;
 			count += pixelCountPerRow;
 
-			assert((flags & 0xF00) < 0x800);
-			switch (flags & 0xF00) {
+			assert((flags & 0x700) < 0x800);
+			switch (flags & 0x700) {
 				case 0:
-					while (count > 0) {
-						uint8 v = *sprite++;
-						if (v == 0) {
-							v = *sprite++; /* run length encoding of transparent pixels */
-							if ((flags & DRAWSPRITE_FLAG_RTL) != 0) buf -= v;
-							else buf += v;
-							count -= v;
-						} else {
-							*buf = v;
-							buf += buf_incr;
-							count--;
+					if (!halfTransp) {
+						while (count > 0) {
+							uint8 v = *sprite++;
+							if (v == 0) {
+								v = *sprite++; /* run length encoding of transparent pixels */
+								if ((flags & DRAWSPRITE_FLAG_RTL) != 0) buf -= v;
+								else buf += v;
+								count -= v;
+							} else {
+								*buf = v;
+								buf += buf_incr;
+								count--;
+							}
+						}
+					} else {
+						while (count > 0) {
+							uint8 v = *sprite++;
+							if (v == 0) {
+								v = *sprite++;
+								if ((flags & DRAWSPRITE_FLAG_RTL) != 0) buf -= v;
+								else buf += v;
+								count -= v;
+							} else {
+								if (((((uintptr_t)buf) ^ ((uintptr_t)spriteHeight)) & 1) == 0) *buf = v;
+								buf += buf_incr;
+								count--;
+							}
 						}
 					}
 					break;
 
 				case (DRAWSPRITE_FLAG_REMAP):	/* remap */
-					while (count > 0) {
-						uint8 v = *sprite++;
-						if (v == 0) {
-							v = *sprite++; /* run length encoding of transparent pixels */
-							if ((flags & DRAWSPRITE_FLAG_RTL) != 0) buf -= v;
-							else buf += v;
-							count -= v;
-						} else {
-							int16 i;
-							for(i = 0; i < remapCount; i++) v = remap[v];
-							*buf = v;
-							buf += buf_incr;
-							count--;
+					if (!halfTransp) {
+						while (count > 0) {
+							uint8 v = *sprite++;
+							if (v == 0) {
+								v = *sprite++; /* run length encoding of transparent pixels */
+								if ((flags & DRAWSPRITE_FLAG_RTL) != 0) buf -= v;
+								else buf += v;
+								count -= v;
+							} else {
+								int16 i;
+								for(i = 0; i < remapCount; i++) v = remap[v];
+								*buf = v;
+								buf += buf_incr;
+								count--;
+							}
+						}
+					} else {
+						while (count > 0) {
+							uint8 v = *sprite++;
+							if (v == 0) {
+								v = *sprite++;
+								if ((flags & DRAWSPRITE_FLAG_RTL) != 0) buf -= v;
+								else buf += v;
+								count -= v;
+							} else {
+								int16 i;
+								for(i = 0; i < remapCount; i++) v = remap[v];
+								if (((((uintptr_t)buf) ^ ((uintptr_t)spriteHeight)) & 1) == 0) *buf = v;
+								buf += buf_incr;
+								count--;
+							}
 						}
 					}
 					break;
@@ -1403,7 +1439,7 @@ void GUI_DrawSprite(Screen screenID, const uint8 *sprite, int16 posX, int16 posY
 							else buf += v;
 							count -= v;
 						} else {
-							*buf = palette[v];
+							if (!halfTransp || ((((uintptr_t)buf) ^ ((uintptr_t)spriteHeight)) & 1) == 0) *buf = palette[v];
 							buf += buf_incr;
 							count--;
 						}
@@ -1423,7 +1459,7 @@ void GUI_DrawSprite(Screen screenID, const uint8 *sprite, int16 posX, int16 posY
 							int16 i;
 							v = palette[v];
 							for(i = 0; i < remapCount; i++) v = remap[v];
-							*buf = v;
+							if (!halfTransp || ((((uintptr_t)buf) ^ ((uintptr_t)spriteHeight)) & 1) == 0) *buf = v;
 							buf += buf_incr;
 							count--;
 						}
@@ -1639,7 +1675,7 @@ static void GUI_HallOfFame_DrawBackground(uint16 score, bool hallOfFame)
 
 		if (s_ticksPlayed < 60) {
 			if (g_config.language == LANGUAGE_LITHUANIAN) {
-				snprintf(buffer, sizeof(buffer), "Laikas: %d min.", s_ticksPlayed);
+				snprintf(buffer, sizeof(buffer), "Laikas: %u min.", (unsigned)s_ticksPlayed);
 			} else {
 				char *hours = strchr(buffer, '0');
 				while (*hours != ' ') memmove(hours, hours + 1, strlen(hours));
@@ -2417,6 +2453,12 @@ void GUI_ChangeSelectionType(uint16 selectionType)
 	if ((selectionType == SELECTIONTYPE_STRUCTURE || selectionType == SELECTIONTYPE_PLACE) && g_selectedUnitsCount > 0) {
 		Unit_3DS_DeselectUnits();
 	}
+	if (selectionType != SELECTIONTYPE_TARGET && selectionType != SELECTIONTYPE_MENTAT) {
+		g_fremenTargetMode = false;
+	}
+	if (selectionType != SELECTIONTYPE_PLACE && selectionType != SELECTIONTYPE_MENTAT) {
+		Balance_WallDragCancel();
+	}
 #endif
 
 	oldScreenID = GFX_Screen_SetActive(SCREEN_1);
@@ -2874,6 +2916,14 @@ static uint32 GUI_FactoryWindow_LoadGraymapTbl(void)
 
 static uint16 GUI_FactoryWindow_CalculateStarportPrice(uint16 credits)
 {
+#ifdef __3DS__
+	if (Balance_IsEnabled()) {
+		/* Starport prices are 15-20% cheaper than factory prices */
+		uint16 pct = 80 + Tools_RandomLCG_Range(0, 5);
+		credits = (uint16)(((uint32)credits * pct + 50u) / 100u);
+		return min(credits, 999);
+	}
+#endif
 	credits = (credits / 10) * 4 + (credits / 10) * (Tools_RandomLCG_Range(0, 6) + Tools_RandomLCG_Range(0, 6));
 
 	return min(credits, 999);
@@ -2914,10 +2964,16 @@ static void GUI_FactoryWindow_InitItems(void)
 			g_factoryWindowItems[g_factoryWindowTotal].objectInfo = oi;
 			g_factoryWindowItems[g_factoryWindowTotal].objectType = i;
 
-			if (g_factoryWindowStarport) {
-				g_factoryWindowItems[g_factoryWindowTotal].credits = GUI_FactoryWindow_CalculateStarportPrice(oi->buildCredits);
-			} else {
-				g_factoryWindowItems[g_factoryWindowTotal].credits = oi->buildCredits;
+			{
+				uint16 unitCost = oi->buildCredits;
+#ifdef __3DS__
+				unitCost = Balance_GetUnitBuildCredits((uint8)i, g_playerHouseID);
+#endif
+				if (g_factoryWindowStarport) {
+					g_factoryWindowItems[g_factoryWindowTotal].credits = GUI_FactoryWindow_CalculateStarportPrice(unitCost);
+				} else {
+					g_factoryWindowItems[g_factoryWindowTotal].credits = unitCost;
+				}
 			}
 
 			g_factoryWindowItems[g_factoryWindowTotal].sortPriority = oi->sortPriority;
@@ -3161,6 +3217,15 @@ char *GUI_String_Get_ByIndex(int16 stringID)
 
 		case -20:
 			return (g_config.language == LANGUAGE_LITHUANIAN) ? "Slinkimo greitis" : "Scroll Speed";
+
+		case -21:
+			if (g_config.language == LANGUAGE_LITHUANIAN) {
+				return (g_gameConfig.enhancedBalance != 0) ? "Patobulintas" : "Klasikinis";
+			}
+			return (g_gameConfig.enhancedBalance != 0) ? "Enhanced" : "Classic";
+
+		case -22:
+			return (g_config.language == LANGUAGE_LITHUANIAN) ? "Balansas" : "Balance";
 
 		default: break;
 	}
@@ -4738,9 +4803,9 @@ void GUI_HallOfFame_Show(uint16 score)
 
 	Input_History_Clear();
 
-	if (score == 0xFFFF) return;
-
 	memset(g_palette1 + 255 * 3, 0, 3);
+
+	if (score == 0xFFFF) return;
 }
 
 uint16 GUI_HallOfFame_DrawData(HallOfFameStruct *data, bool show)

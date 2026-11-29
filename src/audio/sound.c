@@ -29,6 +29,26 @@ static int16 s_currentVoicePriority;            /*!< Priority of the currently p
 
 static void *Sound_LoadVoc(const char *filename, uint32 *retFileSize);
 
+#define DYN_VOC_CACHE_SLOTS 12
+typedef struct DynVocCacheEntry {
+	char filename[16];
+	void *data;
+} DynVocCacheEntry;
+
+static DynVocCacheEntry s_dynVocCache[DYN_VOC_CACHE_SLOTS];
+static uint8 s_dynVocCacheNext = 0;
+
+static void Sound_ClearDynVocCache(void)
+{
+	uint8 i;
+	for (i = 0; i < DYN_VOC_CACHE_SLOTS; i++) {
+		free(s_dynVocCache[i].data);
+		s_dynVocCache[i].data = NULL;
+		s_dynVocCache[i].filename[0] = '\0';
+	}
+	s_dynVocCacheNext = 0;
+}
+
 static void Driver_Music_Play(int16 index, uint16 volume)
 {
 	Driver *music = g_driverMusic;
@@ -343,6 +363,7 @@ void Voice_UnloadVoices(void)
 	for (voice = 0; voice < NUM_VOICES; voice++) {
 		Voice_UnloadVoice(voice);
 	}
+	Sound_ClearDynVocCache();
 }
 
 /**
@@ -363,11 +384,36 @@ void Sound_StartSound(uint16 index)
 
 		filename = g_table_voices[index].string;
 		if (filename[0] == '?') {
+			const uint8 *vocData = NULL;
+			uint8 i;
+
 			snprintf(filenameBuffer, sizeof(filenameBuffer), filename + 1, g_playerHouseID < HOUSE_MAX ? g_table_houseInfo[g_playerHouseID].prefixChar : ' ');
 
-			Driver_Voice_LoadFile(filenameBuffer, g_readBuffer, g_readBufferSize);
+			for (i = 0; i < DYN_VOC_CACHE_SLOTS; i++) {
+				if (s_dynVocCache[i].data != NULL && strcasecmp(s_dynVocCache[i].filename, filenameBuffer) == 0) {
+					vocData = (const uint8 *)s_dynVocCache[i].data;
+					break;
+				}
+			}
 
-			Driver_Voice_Play(g_readBuffer, 0xFF);
+			if (vocData == NULL) {
+				uint32 fileSize = 0;
+				void *loaded = Sound_LoadVoc(filenameBuffer, &fileSize);
+				if (loaded != NULL) {
+					free(s_dynVocCache[s_dynVocCacheNext].data);
+					s_dynVocCache[s_dynVocCacheNext].data = loaded;
+					snprintf(s_dynVocCache[s_dynVocCacheNext].filename, sizeof(s_dynVocCache[s_dynVocCacheNext].filename), "%s", filenameBuffer);
+					s_dynVocCacheNext = (uint8)((s_dynVocCacheNext + 1) % DYN_VOC_CACHE_SLOTS);
+					vocData = (const uint8 *)loaded;
+				}
+			}
+
+			if (vocData != NULL) {
+				Driver_Voice_Play(vocData, 0xFF);
+			} else {
+				Driver_Voice_LoadFile(filenameBuffer, g_readBuffer, g_readBufferSize);
+				Driver_Voice_Play(g_readBuffer, 0xFF);
+			}
 		}
 	}
 }

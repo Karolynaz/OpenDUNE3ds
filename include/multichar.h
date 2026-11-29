@@ -25,7 +25,8 @@ enum {
 	CC_XMID = FOURCC('X','M','I','D'),
 
 	/* OpenDUNE extensions. */
-	CC_ODUN = FOURCC('O','D','U','N')  /* OpenDUNE Unit New. */
+	CC_ODUN = FOURCC('O','D','U','N'), /* OpenDUNE Unit New. */
+	CC_D3DS = FOURCC('D','3','D','S')  /* Dune3ds balance & superweapon state. */
 };
 
 #undef FOURCC

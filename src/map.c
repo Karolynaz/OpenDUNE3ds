@@ -11,6 +11,9 @@
 
 #include "animation.h"
 #include "audio/sound.h"
+#ifdef __3DS__
+#include "balance_3ds.h"
+#endif
 #include "explosion.h"
 #include "gfx.h"
 #include "gui/gui.h"
@@ -428,7 +431,11 @@ void Map_MakeExplosion(uint16 type, tile32 position, uint16 hitpoints, uint16 un
 			if (distance >= reactionDistance) continue;
 
 			if (!(u->o.type == UNIT_SANDWORM && type == EXPLOSION_SANDWORM_SWALLOW) && u->o.type != UNIT_FRIGATE) {
-				Unit_Damage(u, hitpoints >> (distance >> 2), 0);
+				uint16 dmg = hitpoints >> (distance >> 2);
+#ifdef __3DS__
+				dmg = Balance_AdjustDamageVsUnit(dmg, unitOriginEncoded, u);
+#endif
+				Unit_Damage(u, dmg, 0);
 			}
 
 			if (u->o.houseID == g_playerHouseID) continue;
@@ -498,7 +505,13 @@ void Map_MakeExplosion(uint16 type, tile32 position, uint16 hitpoints, uint16 un
 			}
 
 			Structure_HouseUnderAttack(s->o.houseID);
-			Structure_Damage(s, hitpoints, 0);
+			{
+				uint16 sDmg = hitpoints;
+#ifdef __3DS__
+				sDmg = Balance_AdjustDamageVsStructure(sDmg, unitOriginEncoded, s);
+#endif
+				Structure_Damage(s, sDmg, 0);
+			}
 		}
 	}
 
@@ -657,6 +670,15 @@ void Map_DeviateArea(uint16 type, tile32 position, uint16 radius, uint8 houseID)
 		if (u == NULL) break;
 		if (Tile_GetDistance(position, u->o.position) / 16 >= radius) continue;
 
+#ifdef __3DS__
+		if (Balance_IsEnabled() && g_table_unitInfo[u->o.type].movementType == MOVEMENT_FOOT) {
+			/* Deviator nerve gas deals toxic damage to enemy infantry */
+			if (!House_AreAllied(houseID, Unit_GetHouseID(u))) {
+				Unit_Damage(u, 25, 0);
+			}
+			continue;
+		}
+#endif
 		Unit_Deviate(u, 0, houseID);
 	}
 }
@@ -1128,6 +1150,12 @@ uint16 Map_SearchSpice(uint16 packed, uint16 radius)
 	uint16 x;
 	uint16 y;
 	bool found;
+#ifdef __3DS__
+	bool useSafety = (Balance_IsEnabled() && g_scriptCurrentUnit != NULL && g_scriptCurrentUnit->o.type == UNIT_HARVESTER);
+	uint8 harvHouse = useSafety ? Unit_GetHouseID(g_scriptCurrentUnit) : HOUSE_INVALID;
+	uint32 bestSafeScore = 0xFFFFFFFFu;
+	uint16 bestSafePacked = 0;
+#endif
 
 	radius1 = radius + 1;
 	radius2 = radius + 1;
@@ -1154,7 +1182,23 @@ uint16 Map_SearchSpice(uint16 packed, uint16 radius)
 			if (Unit_Get_ByPackedTile(curPacked) != NULL) continue;
 
 			type = Map_GetLandscapeType(curPacked);
+			if (type != LST_SPICE && type != LST_THICK_SPICE) continue;
 			distance = Tile_GetDistancePacked(curPacked, packed);
+
+#ifdef __3DS__
+			if (useSafety) {
+				uint16 danger = Balance_GetTileDanger(curPacked, harvHouse);
+				/* Strongly prefer safe spice fields; add minor thick-spice preference when safe & close */
+				uint32 score = (uint32)distance * 4u + (uint32)danger * 3u;
+				if (type == LST_THICK_SPICE && distance < 6 && danger == 0 && score >= 4u) score -= 4u;
+				if (score < bestSafeScore) {
+					bestSafeScore = score;
+					bestSafePacked = curPacked;
+				}
+				found = true;
+				continue;
+			}
+#endif
 
 			if (type == LST_THICK_SPICE && distance < 4) {
 				found = true;
@@ -1178,6 +1222,9 @@ uint16 Map_SearchSpice(uint16 packed, uint16 radius)
 
 	if (!found) return 0;
 
+#ifdef __3DS__
+	if (useSafety && bestSafePacked != 0) return bestSafePacked;
+#endif
 	return (radius2 <= radius) ? packed2 : packed1;
 }
 
