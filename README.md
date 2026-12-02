@@ -181,13 +181,29 @@ bash scripts/test_3ds.sh
 
 ---
 
-## What's Next?
+## Enhanced Balance & Realism Mode (Toggleable)
 
-Work on bringing classic Dune II to Nintendo handhelds continues:
+Alongside the authentic 1992 gameplay, **Dune3ds** includes an optional **Enhanced Balance & Realism Mode** designed to make every unit, structure, and House superweapon tactically rewarding without breaking classic Dune II's feel.
 
-1. **Campaign & AI Balance Tuning** — Continuing to fine-tune campaign pacing and tactical Enhanced Balance presets based on real console playtesting (now available alongside original Classic mode).
-2. **More Quality-of-Life Improvements** — Continuing to refine controls, production workflows, and handheld UI conveniences on both 3DS and DSi based on real console playtesting.
-3. **Further DSi & 3DS Polish** — Continued performance tuning, visual polish, and bug fixes across both handheld ports.
+- **Toggle On / Off Anytime:** Open **Settings / Game Controls** and switch **`Balance: Enhanced`** ↔ **`Balance: Classic`** (persisted automatically in `OPTIONS.CFG` and mission saves).
+- **In-Game Changelog:** Open **Mentat → Enhanced Balance** (*Patobulintas balansas*) at any time to read the full list of changes in English or Lithuanian.
+
+### Summary of Balance Changes
+
+- **Tactical Combat & Rock-Paper-Scissors Roles**
+  - **Attack-Move:** Units engage enemies along their path instead of marching blindly under fire.
+  - **Rock Terrain Cover:** Units positioned on rock take **`-25%` incoming damage**, and infantry on rock have a **`45%` chance to dodge vehicle crushing**.
+  - **Distinct Infantry & Armor Roles:** Light Infantry excels against Troopers and Saboteurs; **Rocket Troopers** fire rockets at range (`> 2` tiles) and against aircraft while switching to SMG at close range (`<= 2` tiles); **Launchers** enforce a `min-range 3` artillery role; Trike, Raider, Quad, Combat Tank, and Siege Tank each fill clear counter roles.
+  - **House Perks:** **Atreides** (`+20%` sight range for units & structures), **Ordos** (`+20%` speed for all units & harvesters), **Harkonnen** (`+18%` tank HP & damage, slightly slower & costlier).
+- **Superweapons, Stealth & Air Power**
+  - **Dual-Perspective Stealth:** Stealthed units appear semi-transparent to their owner and as a moving shimmer to enemies (turrets and adjacent units reveal them).
+  - **Atreides Fremen:** Drops 3 stealthed rocket squads (`+20%` damage) that can plant **1 indestructible 10-second Thumper** per wave (visible on radar) to summon a Sandworm.
+  - **Ordos Saboteur & Outpost:** Saboteurs move safely across the map without accidental self-detonation until ordered onto a target building or unit; paired with Outpost radar reveal/blackout.
+  - **Harkonnen Death Hand & Devastator:** Improved Death Hand accuracy and a visible **5-second countdown** on Devastator self-destruct.
+  - **Ornithopters:** Carry **6 rockets** and automatically return to the **High Tech Factory** to rearm and repair.
+- **Economy & Base Building Quality-of-Life**
+  - **Smart Harvesters & Emergency Loan:** Harvesters avoid immediate danger, can be manually recalled/repaired via a Carryall dispatch button, trigger a one-time Sandworm warning, and—once per mission—grant an emergency Harvester on credit loan if you lose all harvesters with no Heavy Factory or funds.
+  - **Faster Base Building:** Instant Concrete Slabs, `2000`-credit Spice Silos, cheaper Starport, `550`-credit MCV deployable on any bare rock, and **5-tile Wall line dragging** with live minimap updates.
 
 ---
 
