@@ -49,6 +49,20 @@ uint32 g_dirty_blocks[200];
 #endif
 
 static Screen s_screenActiveID = SCREEN_0;
+#if defined(__3DS__) && !defined(__NDS__)
+static void *s_stereoOverrideBuffer = NULL;
+
+/**
+ * Temporarily redirect SCREEN_ACTIVE lookups to a scratch buffer (used by 3DS stereo rendering).
+ * Pass NULL to restore normal buffer lookups.
+ */
+void *GFX_Screen_SetStereoOverride(void *buf)
+{
+	void *prev = s_stereoOverrideBuffer;
+	s_stereoOverrideBuffer = buf;
+	return prev;
+}
+#endif
 
 #if 0
 /**
@@ -81,6 +95,11 @@ uint16 GFX_Screen_GetSize_ByIndex(Screen screenID)
  */
 void *GFX_Screen_Get_ByIndex(Screen screenID)
 {
+#if defined(__3DS__) && !defined(__NDS__)
+	if (s_stereoOverrideBuffer != NULL && screenID == SCREEN_ACTIVE) {
+		return s_stereoOverrideBuffer;
+	}
+#endif
 	if (screenID == SCREEN_ACTIVE)
 		screenID = s_screenActiveID;
 	assert(screenID >= 0 && screenID < GFX_SCREEN_BUFFER_COUNT);

@@ -1064,6 +1064,35 @@ int main(void)
 		g_widgetLinkedListTail = NULL;
 	}
 
+	/* Stereoscopic 3D slider toggles Title Screen Left/Right eye disparity cleanly. */
+	{
+		static uint8 planet[320 * 200];
+		memset(planet, 0, sizeof(planet));
+		memset(screens[1], 0, sizeof(screens[1]));
+		/* Put a planet pixel at (x=100, y=50) and a logo pixel at (x=200, y=60). */
+		planet[50 * 320 + 100] = 55;
+		screens[1][60 * 320 + 200] = 99;
+		GUI_3DS_SetPlanetBackground(planet);
+		g_gameMode = GM_MENU;
+		g_selectionType = SELECTIONTYPE_INTRO;
+		GUI_3DS_SetTitleActive(true);
+
+		GUI_3DS_SetStereoSlider(1.0f);
+		GUI_3DS_RenderTopScreen();
+		assert(g_3dsStereoActive);
+		/* Screen offset X is +40, Y is +20. Planet depth=+4 (L=-4 -> 136, R=+4 -> 144). Logo depth=-1 (L=+1 -> 241, R=-1 -> 239). */
+		assert(g_topScreenBuffer[(20 + 50) * TOP_WIDTH + (40 + 100 - 4)] == 55);
+		assert(g_topScreenBufferRight[(20 + 50) * TOP_WIDTH + (40 + 100 + 4)] == 55);
+		assert(g_topScreenBuffer[(20 + 60) * TOP_WIDTH + (40 + 200 + 1)] == 99);
+		assert(g_topScreenBufferRight[(20 + 60) * TOP_WIDTH + (40 + 200 - 1)] == 99);
+
+		GUI_3DS_SetStereoSlider(0.0f);
+		GUI_3DS_RenderTopScreen();
+		assert(!g_3dsStereoActive);
+		assert(g_topScreenBuffer[(20 + 50) * TOP_WIDTH + (40 + 100)] == 55);
+		GUI_3DS_SetTitleActive(false);
+	}
+
 	GUI_3DS_Uninit();
 	puts("3DS UI integration checks passed");
 	return 0;

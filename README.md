@@ -79,6 +79,9 @@ Classic Dune II required selecting and moving units one by one. This port keeps 
   - **Hardware 3DS NDSP audio** with General MIDI music (`gm.sf2`) and classic `.VOC` voice lines.
   - Built-in **English & Lithuanian** localization (with full Lithuanian diacritic rendering).
   - Custom **Nintendo 3DS HOME Menu icon and banner** baked into both `.cia` and `.3dsx` builds.
+- **Stereoscopic 3D Mode (Nintendo 3DS — Slide Up the 3D Slider!)**
+  - Simply slide the hardware **3D slider** up at any time to transform the top screen into a **tilted 3D tabletop diorama**: distant desert recedes smoothly while buildings and ground units stay firmly grounded with solid vertical relief, turrets/smoke/explosions rise above them, and Ornithopters, Carryalls, Frigates, and rockets soar high above their shadows on the sand.
+  - Includes an auto-depth targeting cursor, plus layered 3D depth on the **Title Screen, House Selection, Save/Load, CHOAM/Factory, and Strategic Campaign Map**. Slide the 3D slider back down to `0` at any time to return instantly to classic 2D with zero extra overhead.
 
 ---
 
@@ -168,7 +171,7 @@ make -f Makefile.3ds -j4
 make -f Makefile.dsi -j4
 ```
 
-To run the host regression test suite (8 suites compiled with AddressSanitizer and UndefinedBehaviorSanitizer covering UI composition, MIDI synthesis, speech queue, unit lifecycle/selection, SD/ROMFS paths, native keyboard/saves, harvester economy, and enhanced balance):
+To run the host regression test suite (9 suites compiled with AddressSanitizer and UndefinedBehaviorSanitizer covering UI composition, MIDI synthesis, speech queue, unit lifecycle/selection, SD/ROMFS paths, native keyboard/saves, harvester economy, enhanced balance, and stereoscopic 3D):
 
 ```bash
 bash scripts/test_3ds.sh

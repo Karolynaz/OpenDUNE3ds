@@ -21,13 +21,14 @@ with open(sys.argv[1], 'w') as out:
             depth += (source[end]=='{') - (source[end]=='}'); end+=1
         out.write(source[start:end]+'\n')
 PYCORE
-for test in ui midi speech units paths keyboard harvester balance; do
+for test in ui midi speech units paths keyboard harvester balance stereo; do
     extra=(-I "$test_dir")
     if [[ "$test" == ui || "$test" == midi || "$test" == speech || "$test" == keyboard ]]; then extra=(-I scripts/test_stubs); fi
     if [[ "$test" == units ]]; then
         extra=(-ffunction-sections)
         if [[ $(uname -s) == Darwin ]]; then extra+=(-Wl,-dead_strip); else extra+=(-Wl,--gc-sections); fi
     fi
+    if [[ "$test" == stereo ]]; then extra+=(-lm); fi
     clang "${common[@]}" "${extra[@]}" "scripts/test_3ds_${test}.c" -o "$test_dir/$test"
     if [[ "$test" == paths ]]; then (cd "$test_dir" && ./paths); else "$test_dir/$test"; fi
 done

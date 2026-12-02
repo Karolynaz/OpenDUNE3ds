@@ -33,6 +33,9 @@ extern Screen GFX_Screen_SetActive(Screen screenID);
 extern bool GFX_Screen_IsActive(Screen screenID);
 extern uint16 GFX_Screen_GetSize_ByIndex(Screen screenID);
 extern void *GFX_Screen_Get_ByIndex(Screen screenID);
+#if (defined(__3DS__) && !defined(__NDS__)) || defined(TEST_3DS_STEREO)
+extern void *GFX_Screen_SetStereoOverride(void *buf);
+#endif
 
 #define GFX_Screen_GetActive() GFX_Screen_Get_ByIndex(SCREEN_ACTIVE)
 

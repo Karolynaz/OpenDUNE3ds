@@ -48,6 +48,7 @@ SRCS := \
 	src/gui/keyboard_3ds.c \
 	src/gui/mentat.c \
 	src/gui/security.c \
+	src/gui/stereo_3ds.c \
 	src/gui/viewport.c \
 	src/gui/widget.c \
 	src/gui/widget_click.c \

@@ -14,6 +14,9 @@
 #include "popup_3ds.h"
 #include "gui.h"
 #include "widget.h"
+#if defined(__3DS__) && !defined(__NDS__) || defined(TEST_3DS_STEREO)
+#include "stereo_3ds.h"
+#endif
 #include "../audio/sound.h"
 #include "../config.h"
 #include "../explosion.h"
@@ -45,6 +48,29 @@ uint8 *g_topScreenBuffer = NULL;
 uint8 *g_bottomScreenBuffer = NULL;
 uint8 g_topScreenUIMask[TOP_WIDTH * TOP_HEIGHT] __attribute__((aligned(4)));
 uint8 g_bottomScreenUIMask[BOTTOM_WIDTH * BOTTOM_HEIGHT] __attribute__((aligned(4)));
+#if !defined(__NDS__)
+uint8 *g_topScreenBufferRight = NULL;
+uint8 g_topScreenUIMaskRight[TOP_WIDTH * TOP_HEIGHT] __attribute__((aligned(4)));
+bool g_3dsStereoActive = false;
+static float s_stereoSlider = 0.0f;
+
+void GUI_3DS_SetStereoSlider(float slider)
+{
+	if (slider < 0.0f) slider = 0.0f;
+	if (slider > 1.0f) slider = 1.0f;
+	s_stereoSlider = slider;
+}
+#endif
+
+static inline uint8 *GetUIMaskForBuf(const uint8 *buf, int16 stride)
+{
+#if !defined(__NDS__)
+	if (buf != NULL && buf == g_topScreenBufferRight) return g_topScreenUIMaskRight;
+#else
+	(void)buf;
+#endif
+	return (stride == TOP_WIDTH) ? g_topScreenUIMask : g_bottomScreenUIMask;
+}
 
 int16 g_cursor3DS_X = TOP_WIDTH / 2;
 int16 g_cursor3DS_Y = TOP_HEIGHT / 2;
@@ -59,6 +85,10 @@ static WindowDesc *s_dialogWindow = NULL;
 static int s_dialogAdjustDir = 1;
 static Widget *s_dialogChosen = NULL;
 static uint8 s_messageTop[TOP_WIDTH*TOP_HEIGHT], s_messageTopMask[TOP_WIDTH*TOP_HEIGHT];
+#if !defined(__NDS__)
+static uint8 s_messageTopRight[TOP_WIDTH*TOP_HEIGHT], s_messageTopMaskRight[TOP_WIDTH*TOP_HEIGHT];
+static bool s_messageStereoValid = false;
+#endif
 static uint8 s_messageBottom[BOTTOM_WIDTH*BOTTOM_HEIGHT], s_messageBottomMask[BOTTOM_WIDTH*BOTTOM_HEIGHT];
 static char s_messageText[768];
 static uint16 s_messageSpriteID = 0xFFFF;
@@ -69,6 +99,13 @@ void GUI_3DS_BeginMessageEx(const char *text, uint16 spriteID)
  if(g_bottomScreenBuffer) memcpy(s_messageBottom,g_bottomScreenBuffer,sizeof(s_messageBottom));
  memcpy(s_messageTopMask,g_topScreenUIMask,sizeof(s_messageTopMask));
  memcpy(s_messageBottomMask,g_bottomScreenUIMask,sizeof(s_messageBottomMask));
+#if !defined(__NDS__)
+ s_messageStereoValid = (g_3dsStereoActive && g_topScreenBufferRight != NULL);
+ if (s_messageStereoValid) {
+  memcpy(s_messageTopRight, g_topScreenBufferRight, sizeof(s_messageTopRight));
+  memcpy(s_messageTopMaskRight, g_topScreenUIMaskRight, sizeof(s_messageTopMaskRight));
+ }
+#endif
  snprintf(s_messageText,sizeof(s_messageText),"%s",text ? text : "");
  s_messageSpriteID = spriteID;
  s_messageStartTick = g_timerGUI;
@@ -308,10 +345,16 @@ bool GUI_3DS_Init(void)
 {
 	g_topScreenBuffer = (uint8 *)calloc(1, TOP_WIDTH * TOP_HEIGHT);
 	g_bottomScreenBuffer = (uint8 *)calloc(1, BOTTOM_WIDTH * BOTTOM_HEIGHT);
-
+#if !defined(__NDS__)
+	g_topScreenBufferRight = (uint8 *)calloc(1, TOP_WIDTH * TOP_HEIGHT);
+	if (g_topScreenBuffer == NULL || g_bottomScreenBuffer == NULL || g_topScreenBufferRight == NULL) {
+		return false;
+	}
+#else
 	if (g_topScreenBuffer == NULL || g_bottomScreenBuffer == NULL) {
 		return false;
 	}
+#endif
 
 	g_cursor3DS_X = 200;
 	g_cursor3DS_Y = 120;
@@ -329,6 +372,12 @@ void GUI_3DS_Uninit(void)
 		free(g_topScreenBuffer);
 		g_topScreenBuffer = NULL;
 	}
+#if !defined(__NDS__)
+	if (g_topScreenBufferRight != NULL) {
+		free(g_topScreenBufferRight);
+		g_topScreenBufferRight = NULL;
+	}
+#endif
 	if (g_bottomScreenBuffer != NULL) {
 		free(g_bottomScreenBuffer);
 		g_bottomScreenBuffer = NULL;
@@ -569,7 +618,7 @@ static const uint8 s_cursorArrow[18][11] = {
 
 static void GUI_3DS_DrawCursor(uint8 *buf, int16 stride, int16 x, int16 y)
 {
-	uint8 *mask = (stride == TOP_WIDTH) ? g_topScreenUIMask : g_bottomScreenUIMask;
+	uint8 *mask = GetUIMaskForBuf(buf, stride);
 	int maxH = (stride == TOP_WIDTH) ? TOP_HEIGHT : BOTTOM_HEIGHT;
 	for (int r = 0; r < 18; r++) {
 		int py = y + r;
@@ -627,7 +676,7 @@ static bool CursorOverEnemy(int16 cx, int16 cy)
 
 static void GUI_3DS_DrawTargetCursor(uint8 *buf, int16 stride, int16 x, int16 y, uint8 ringColor)
 {
-	uint8 *mask = (stride == TOP_WIDTH) ? g_topScreenUIMask : g_bottomScreenUIMask;
+	uint8 *mask = GetUIMaskForBuf(buf, stride);
 	int maxH = (stride == TOP_WIDTH) ? TOP_HEIGHT : BOTTOM_HEIGHT;
 	int16 ox = x - 7;
 	int16 oy = y - 7;
@@ -682,7 +731,7 @@ static const uint8 s_cursorScrollDiag[11][11] = {
 
 static void GUI_3DS_DrawScrollCursor(uint8 *buf, int16 stride, int16 x, int16 y, int dx, int dy)
 {
-	uint8 *mask = (stride == TOP_WIDTH) ? g_topScreenUIMask : g_bottomScreenUIMask;
+	uint8 *mask = GetUIMaskForBuf(buf, stride);
 	int maxH = (stride == TOP_WIDTH) ? TOP_HEIGHT : BOTTOM_HEIGHT;
 	if (dx != 0 && dy != 0) {
 		int baseX = (dx < 0) ? max(1, (int)x) : min(stride - 12, (int)x - 10);
@@ -839,6 +888,10 @@ bool GUI_3DS_IsMentatButton(const struct Widget *w)
 
 static uint8 s_pauseSnapshot[TOP_WIDTH * TOP_HEIGHT];
 static bool s_pauseValid = false;
+#if !defined(__NDS__)
+static uint8 s_pauseSnapshotRight[TOP_WIDTH * TOP_HEIGHT];
+static bool s_pauseStereoValid = false;
+#endif
 
 typedef struct SaveSlotMeta3DS {
 	bool   used;
@@ -910,6 +963,12 @@ void GUI_3DS_SetWindow(struct WindowDesc *window)
 	/* Keep the last battlefield frame so the top screen can show a paused view behind menus. */
 	if (!s_pauseValid && g_gameMode == GM_NORMAL && g_topScreenBuffer != NULL && window != NULL) {
 		memcpy(s_pauseSnapshot, g_topScreenBuffer, sizeof(s_pauseSnapshot));
+#if !defined(__NDS__)
+		s_pauseStereoValid = (g_3dsStereoActive && g_topScreenBufferRight != NULL);
+		if (s_pauseStereoValid) {
+			memcpy(s_pauseSnapshotRight, g_topScreenBufferRight, sizeof(s_pauseSnapshotRight));
+		}
+#endif
 		s_pauseValid = true;
 	}
 	bool sameWindow = (s_dialogWindow == window && window != NULL);
@@ -1058,7 +1117,7 @@ static int GUI_3DS_DrawIntroFontText(uint8 *buf, int stride, int x, int y, const
 		GUI_3DS_DrawText(buf, stride, x, y, str ? str : "", mainColor);
 		return x + (str ? (int)strlen(str) * 8 : 0);
 	}
-	uint8 *mask = (stride == TOP_WIDTH) ? g_topScreenUIMask : g_bottomScreenUIMask;
+	uint8 *mask = GetUIMaskForBuf(buf, stride);
 	int maxH = (stride == TOP_WIDTH) ? TOP_HEIGHT : BOTTOM_HEIGHT;
 	int curX = x;
 	const char *p = str;
@@ -1727,7 +1786,7 @@ void GUI_3DS_UpdateFactoryPreviewOverlay(const uint8 *screen1, int16 srcY)
 	}
 }
 
-static void FactoryPlaqueText(int baseline, const char *str, uint8 color)
+static void FactoryPlaqueText(uint8 *dstBuf, int baseline, const char *str, uint8 color)
 {
 	if (!str || !*str) return;
 	char buf[128];
@@ -1748,25 +1807,26 @@ static void FactoryPlaqueText(int baseline, const char *str, uint8 color)
 	buf[bytes] = '\0';
 	if (shorten) memcpy(buf + bytes, "...", 4);
 #ifdef __NDS__
-	Cairo_DrawText(g_topScreenBuffer, TOP_WIDTH, TOP_WIDTH / 2, baseline, buf, color, 0);
+	Cairo_DrawText(dstBuf, TOP_WIDTH, TOP_WIDTH / 2, baseline, buf, color, 0);
 #else
-	Cairo_DrawText(g_topScreenBuffer, TOP_WIDTH, 201, baseline, buf, color, 0);
+	Cairo_DrawText(dstBuf, TOP_WIDTH, 201, baseline, buf, color, 0);
 #endif
 }
 
-static void FactoryTop(void)
+static void FactoryTopRenderEye(uint8 *dstBuf, uint8 *dstMask, int wsaShift)
 {
 #ifdef __NDS__
+	(void)wsaShift;
 	/* Scale central 320x240 region of s_shopTopBG (x=40..359) 5->4 onto 256x192 */
 	for (int y = 0; y < TOP_HEIGHT; y++) {
 		int sy = (y * 240) / TOP_HEIGHT;
 		const uint8 *sRow = s_shopTopBG + sy * 400 + 40;
-		uint8 *dRow = g_topScreenBuffer + y * TOP_WIDTH;
+		uint8 *dRow = dstBuf + y * TOP_WIDTH;
 		for (int x = 0; x < TOP_WIDTH; x++) {
 			dRow[x] = sRow[(x * 320) / TOP_WIDTH];
 		}
 	}
-	memset(g_topScreenUIMask, 0, sizeof(g_topScreenUIMask));
+	memset(dstMask, 0, TOP_WIDTH * TOP_HEIGHT);
 
 	char credits[7];
 	snprintf(credits, sizeof(credits), "%6u", g_playerHouse ? (unsigned)g_playerHouse->credits : 0u);
@@ -1775,7 +1835,7 @@ static void FactoryTop(void)
 		const char digit[] = { credits[i], '\0' };
 		int dx = ((247 - 40 + 12 * i) * TOP_WIDTH) / 320;
 		int dy = (12 * TOP_HEIGHT) / 240;
-		GUI_3DS_DrawText(g_topScreenBuffer, TOP_WIDTH, dx, dy, digit, 97);
+		GUI_3DS_DrawText(dstBuf, TOP_WIDTH, dx, dy, digit, 97);
 	}
 
 	int chosen = (s_factoryFocus < g_factoryWindowTotal) ? s_factoryFocus : (g_factoryWindowBase + g_factoryWindowSelected);
@@ -1791,8 +1851,8 @@ static void FactoryTop(void)
 		for (int y = 0; y < dstH; y++) {
 			int sy = (y * 112) / dstH;
 			const uint8 *sRow = s_factoryPreviewValid ? (srcBase + sy * 184) : (srcBase + (48 + sy) * 320 + 128);
-			uint8 *dRow = g_topScreenBuffer + (wsaY + y) * TOP_WIDTH + wsaX;
-			uint8 *mRow = g_topScreenUIMask + (wsaY + y) * TOP_WIDTH + wsaX;
+			uint8 *dRow = dstBuf + (wsaY + y) * TOP_WIDTH + wsaX;
+			uint8 *mRow = dstMask + (wsaY + y) * TOP_WIDTH + wsaX;
 			for (int x = 0; x < dstW; x++) {
 				dRow[x] = sRow[(x * 184) / dstW];
 				mRow[x] = 0;
@@ -1807,7 +1867,7 @@ static void FactoryTop(void)
 	} else {
 		snprintf(line1, sizeof(line1), "%s - %u", name ? name : "", item->credits);
 	}
-	FactoryPlaqueText(167, line1, 15);
+	FactoryPlaqueText(dstBuf, 167, line1, 15);
 
 	char line2[64];
 	line2[0] = '\0';
@@ -1822,10 +1882,10 @@ static void FactoryTop(void)
 		snprintf(line2, sizeof(line2), L10N("HP: %u  Pow: %u  Spd: %u", "HP: %u  Galia: %u  Grt: %u"),
 			ui->o.hitpoints, ui->damage, ui->movingSpeedFactor);
 	}
-	FactoryPlaqueText(181, line2, 117);
+	FactoryPlaqueText(dstBuf, 181, line2, 117);
 #else
-	memcpy(g_topScreenBuffer, s_shopTopBG, 400 * 240);
-	memset(g_topScreenUIMask, 0, sizeof(g_topScreenUIMask));
+	memcpy(dstBuf, s_shopTopBG, 400 * 240);
+	memset(dstMask, 0, TOP_WIDTH * TOP_HEIGHT);
 
 	/* The artwork has six 12-pixel cells with separators at 245, 257, ... 317. */
 	char credits[7];
@@ -1833,27 +1893,27 @@ static void FactoryTop(void)
 	for (int i = 0; i < 6; i++) {
 		if (credits[i] == ' ') continue;
 		const char digit[] = { credits[i], '\0' };
-		GUI_3DS_DrawText(g_topScreenBuffer, TOP_WIDTH, 247 + 12 * i, 12, digit, 97);
+		GUI_3DS_DrawText(dstBuf, TOP_WIDTH, 247 + 12 * i, 12, digit, 97);
 	}
 
 	int chosen = (s_factoryFocus < g_factoryWindowTotal) ? s_factoryFocus : (g_factoryWindowBase + g_factoryWindowSelected);
 	FactoryWindowItem *item = (chosen >= 0 && chosen < g_factoryWindowTotal) ? &g_factoryWindowItems[chosen] : NULL;
 	if (!item || !item->objectInfo) return;
 
-	/* 2. WSA animation preview centered in frame X: 89..309 (W=221), Y: 41..175 (H=135) */
-	int wsaX = 107; /* 89 + (221 - 184) / 2 */
-	int wsaY = 52;  /* 41 + (135 - 112) / 2 */
+	/* 2. WSA animation preview recessed inside monitor frame X: 89..309, Y: 41..175 */
+	int wsaX = clamp(107 + wsaShift, 90, 309 - 184);
+	int wsaY = 52;
 	if (s_factoryPreviewValid) {
 		for (int y = 0; y < 112; y++) {
-			memcpy(g_topScreenBuffer + (wsaY + y) * 400 + wsaX, s_factoryPreview + y * 184, 184);
-			memset(g_topScreenUIMask + (wsaY + y) * 400 + wsaX, 0, 184);
+			memcpy(dstBuf + (wsaY + y) * 400 + wsaX, s_factoryPreview + y * 184, 184);
+			memset(dstMask + (wsaY + y) * 400 + wsaX, 0, 184);
 		}
 	} else {
 		uint8 *src = GFX_Screen_Get_ByIndex(SCREEN_1);
 		if (src != NULL) {
 			for (int y = 0; y < 112; y++) {
-				memcpy(g_topScreenBuffer + (wsaY + y) * 400 + wsaX, src + (48 + y) * 320 + 128, 184);
-				memset(g_topScreenUIMask + (wsaY + y) * 400 + wsaX, 0, 184);
+				memcpy(dstBuf + (wsaY + y) * 400 + wsaX, src + (48 + y) * 320 + 128, 184);
+				memset(dstMask + (wsaY + y) * 400 + wsaX, 0, 184);
 			}
 		}
 	}
@@ -1866,7 +1926,7 @@ static void FactoryTop(void)
 	} else {
 		snprintf(line1, sizeof(line1), "%s - %u", name ? name : "", item->credits);
 	}
-	FactoryPlaqueText(206, line1, 15);
+	FactoryPlaqueText(dstBuf, 206, line1, 15);
 
 	char line2[64];
 	line2[0] = '\0';
@@ -1881,8 +1941,22 @@ static void FactoryTop(void)
 		snprintf(line2, sizeof(line2), L10N("HP: %u  Pow: %u  Spd: %u", "HP: %u  Galia: %u  Grt: %u"),
 			ui->o.hitpoints, ui->damage, ui->movingSpeedFactor);
 	}
-	FactoryPlaqueText(223, line2, 117);
+	FactoryPlaqueText(dstBuf, 223, line2, 117);
 #endif
+}
+
+static void FactoryTop(void)
+{
+#if !defined(__NDS__)
+	if (s_stereoSlider > 0.01f && g_topScreenBufferRight != NULL) {
+		int depth = (int)(s_stereoSlider * 3.0f + 0.5f);
+		FactoryTopRenderEye(g_topScreenBuffer, g_topScreenUIMask, -depth);
+		FactoryTopRenderEye(g_topScreenBufferRight, g_topScreenUIMaskRight, +depth);
+		g_3dsStereoActive = true;
+		return;
+	}
+#endif
+	FactoryTopRenderEye(g_topScreenBuffer, g_topScreenUIMask, 0);
 }
 
 /* The original 304x120 region hit map starts at (8, 24) on SCREEN_0. */
@@ -1992,10 +2066,10 @@ void GUI_3DS_StrategicTextStep(int step)
 	s_strategicTextStep = step;
 }
 
-static void StrategicTop(void)
+static void StrategicTopRenderEye(uint8 *dstBuf, uint8 *dstMask, int bgShift, int curShift)
 {
-	memset(g_topScreenBuffer, 0, TOP_WIDTH * TOP_HEIGHT);
-	memset(g_topScreenUIMask, 0, sizeof(g_topScreenUIMask));
+	memset(dstBuf, 0, TOP_WIDTH * TOP_HEIGHT);
+	memset(dstMask, 0, TOP_WIDTH * TOP_HEIGHT);
 
 	/* Start below the title printed on the original map artwork. */
 	const uint8 *src = GFX_Screen_Get_ByIndex(SCREEN_0);
@@ -2004,17 +2078,33 @@ static void StrategicTop(void)
 		for (int y = startY; y < TOP_HEIGHT; y++) {
 			int sy = (y * SCREEN_HEIGHT) / TOP_HEIGHT;
 			const uint8 *srcRow = src + sy * SCREEN_WIDTH;
-			uint8 *dstRow = g_topScreenBuffer + y * TOP_WIDTH;
+			uint8 *dstRow = dstBuf + y * TOP_WIDTH;
 			for (int x = 0; x < TOP_WIDTH; x++) {
-				int sx = (x * SCREEN_WIDTH) / TOP_WIDTH;
+				int rx = clamp(x - bgShift, 0, TOP_WIDTH - 1);
+				int sx = (rx * SCREEN_WIDTH) / TOP_WIDTH;
 				dstRow[x] = srcRow[sx];
 			}
 		}
 	}
 
 	if (GUI_3DS_StrategicIsSelecting()) {
-		GUI_3DS_DrawCursor(g_topScreenBuffer, TOP_WIDTH, s_strategicX, s_strategicY);
+		GUI_3DS_DrawCursor(dstBuf, TOP_WIDTH, (int16)(s_strategicX + curShift), (int16)s_strategicY);
 	}
+}
+
+static void StrategicTop(void)
+{
+#if !defined(__NDS__)
+	if (s_stereoSlider > 0.01f && g_topScreenBufferRight != NULL) {
+		int bgDepth = (int)(s_stereoSlider * 2.0f + 0.5f);
+		int curDepth = (int)(s_stereoSlider * 1.0f + 0.5f);
+		StrategicTopRenderEye(g_topScreenBuffer, g_topScreenUIMask, -bgDepth, +curDepth);
+		StrategicTopRenderEye(g_topScreenBufferRight, g_topScreenUIMaskRight, +bgDepth, -curDepth);
+		g_3dsStereoActive = true;
+		return;
+	}
+#endif
+	StrategicTopRenderEye(g_topScreenBuffer, g_topScreenUIMask, 0, 0);
 }
 
 static void StrategicBottom(void)
@@ -2040,7 +2130,7 @@ static void StrategicBottom(void)
 }
 
 /* ---- In-game modal popup on top screen (Figma node 165:815) ---- */
-static void PopupPortrait(int x, int y, int width, int height, uint16 spriteID)
+static void PopupPortraitForEye(uint8 *dstBuf, uint8 *dstMask, int x, int y, int width, int height, uint16 spriteID)
 {
 	uint8 *sprite = Sprite_GetByIndex(spriteID);
 	if (!sprite) return;
@@ -2076,8 +2166,8 @@ static void PopupPortrait(int x, int y, int width, int height, uint16 spriteID)
 			int px = x + c;
 			if (px < 0 || px >= TOP_WIDTH) continue;
 			int at = py * TOP_WIDTH + px;
-			g_topScreenBuffer[at] = 0;
-			g_topScreenUIMask[at] = 0;
+			dstBuf[at] = 0;
+			dstMask[at] = 0;
 		}
 	}
 
@@ -2090,8 +2180,8 @@ static void PopupPortrait(int x, int y, int width, int height, uint16 spriteID)
 			if (px < 0 || px >= TOP_WIDTH) continue;
 			int at = py * TOP_WIDTH + px;
 			uint8 c = scratch[(row * sh / dh) * 320 + col * sw / dw];
-			g_topScreenBuffer[at] = c;
-			g_topScreenUIMask[at] = 0;
+			dstBuf[at] = c;
+			dstMask[at] = 0;
 		}
 	}
 	for (int row = 0; row < sh; row++) {
@@ -2099,9 +2189,9 @@ static void PopupPortrait(int x, int y, int width, int height, uint16 spriteID)
 	}
 }
 
-static void GUI_3DS_DrawPopup(const char *text, uint16 spriteID)
+static void GUI_3DS_DrawPopupForEye(uint8 *dstBuf, uint8 *dstMask, const char *text, uint16 spriteID)
 {
-	if (!g_topScreenBuffer) return;
+	if (!dstBuf) return;
 
 	int x0 = (TOP_WIDTH - POPUP_WIDTH) / 2;   /* 58 */
 	int y0 = (TOP_HEIGHT - POPUP_HEIGHT) / 2; /* 33 */
@@ -2112,23 +2202,23 @@ static void GUI_3DS_DrawPopup(const char *text, uint16 spriteID)
 	for (int y = y0; y <= y1; y++) {
 		int row = y * TOP_WIDTH;
 		for (int x = x0; x <= x1; x++) {
-			g_topScreenBuffer[row + x] = POPUP_BG;
-			g_topScreenUIMask[row + x] = POPUP_UI_MASK;
+			dstBuf[row + x] = POPUP_BG;
+			dstMask[row + x] = POPUP_UI_MASK;
 		}
 	}
 
 	/* 2. Outer bevel: 2px raised (Top/Left = WHITE, Bottom/Right = BORDER_DARK) */
 	for (int y = y0; y <= y0 + 1; y++) {
-		for (int x = x0; x <= x1 - 2; x++) g_topScreenBuffer[y * TOP_WIDTH + x] = POPUP_WHITE;
+		for (int x = x0; x <= x1 - 2; x++) dstBuf[y * TOP_WIDTH + x] = POPUP_WHITE;
 	}
 	for (int y = y0; y <= y1 - 2; y++) {
-		for (int x = x0; x <= x0 + 1; x++) g_topScreenBuffer[y * TOP_WIDTH + x] = POPUP_WHITE;
+		for (int x = x0; x <= x0 + 1; x++) dstBuf[y * TOP_WIDTH + x] = POPUP_WHITE;
 	}
 	for (int y = y1 - 1; y <= y1; y++) {
-		for (int x = x0 + 2; x <= x1; x++) g_topScreenBuffer[y * TOP_WIDTH + x] = POPUP_BORDER_DARK;
+		for (int x = x0 + 2; x <= x1; x++) dstBuf[y * TOP_WIDTH + x] = POPUP_BORDER_DARK;
 	}
 	for (int y = y0 + 2; y <= y1; y++) {
-		for (int x = x1 - 1; x <= x1; x++) g_topScreenBuffer[y * TOP_WIDTH + x] = POPUP_BORDER_DARK;
+		for (int x = x1 - 1; x <= x1; x++) dstBuf[y * TOP_WIDTH + x] = POPUP_BORDER_DARK;
 	}
 
 	/* 3. Inner bevel: 8px inset (2px outer + 6px gap), 2px recessed (Top/Left = BORDER_DARK, Bottom/Right = WHITE) */
@@ -2138,16 +2228,16 @@ static void GUI_3DS_DrawPopup(const char *text, uint16 spriteID)
 	int iy1 = y1 - 8; /* 197 */
 
 	for (int y = iy0; y <= iy0 + 1; y++) {
-		for (int x = ix0; x <= ix1 - 2; x++) g_topScreenBuffer[y * TOP_WIDTH + x] = POPUP_BORDER_DARK;
+		for (int x = ix0; x <= ix1 - 2; x++) dstBuf[y * TOP_WIDTH + x] = POPUP_BORDER_DARK;
 	}
 	for (int y = iy0; y <= iy1 - 2; y++) {
-		for (int x = ix0; x <= ix0 + 1; x++) g_topScreenBuffer[y * TOP_WIDTH + x] = POPUP_BORDER_DARK;
+		for (int x = ix0; x <= ix0 + 1; x++) dstBuf[y * TOP_WIDTH + x] = POPUP_BORDER_DARK;
 	}
 	for (int y = iy1 - 1; y <= iy1; y++) {
-		for (int x = ix0 + 2; x <= ix1; x++) g_topScreenBuffer[y * TOP_WIDTH + x] = POPUP_WHITE;
+		for (int x = ix0 + 2; x <= ix1; x++) dstBuf[y * TOP_WIDTH + x] = POPUP_WHITE;
 	}
 	for (int y = iy0 + 2; y <= iy1; y++) {
-		for (int x = ix1 - 1; x <= ix1; x++) g_topScreenBuffer[y * TOP_WIDTH + x] = POPUP_WHITE;
+		for (int x = ix1 - 1; x <= ix1; x++) dstBuf[y * TOP_WIDTH + x] = POPUP_WHITE;
 	}
 
 	/* 4. Building / Object picture box */
@@ -2160,15 +2250,15 @@ static void GUI_3DS_DrawPopup(const char *text, uint16 spriteID)
 
 		/* 1px white border around the picture box */
 		for (int x = bx - 1; x <= bx + bw; x++) {
-			g_topScreenBuffer[(by - 1) * TOP_WIDTH + x] = POPUP_WHITE;
-			g_topScreenBuffer[(by + bh) * TOP_WIDTH + x] = POPUP_WHITE;
+			dstBuf[(by - 1) * TOP_WIDTH + x] = POPUP_WHITE;
+			dstBuf[(by + bh) * TOP_WIDTH + x] = POPUP_WHITE;
 		}
 		for (int y = by - 1; y <= by + bh; y++) {
-			g_topScreenBuffer[y * TOP_WIDTH + bx - 1] = POPUP_WHITE;
-			g_topScreenBuffer[y * TOP_WIDTH + bx + bw] = POPUP_WHITE;
+			dstBuf[y * TOP_WIDTH + bx - 1] = POPUP_WHITE;
+			dstBuf[y * TOP_WIDTH + bx + bw] = POPUP_WHITE;
 		}
 
-		PopupPortrait(bx, by, bw, bh, spriteID);
+		PopupPortraitForEye(dstBuf, dstMask, bx, by, bw, bh, spriteID);
 	}
 
 	/* Reserve the bevel and shadow when measuring, and keep text below the portrait. */
@@ -2199,15 +2289,15 @@ static void GUI_3DS_DrawPopup(const char *text, uint16 spriteID)
 			int baseline = textTop + CAIRO_BASE_ROW - scroll;
 			for (const char *p = text; *p && baseline - CAIRO_BASE_ROW < textBottom; p = remaining) {
 				if (Cairo_WrapText(p, scrollWidth, line, 1, &remaining) == 0) break;
-				Cairo_DrawTextClipped(g_topScreenBuffer, TOP_WIDTH, TOP_WIDTH / 2 - 3, baseline,
+				Cairo_DrawTextClipped(dstBuf, TOP_WIDTH, TOP_WIDTH / 2 - 3, baseline,
 					line[0], -1, POPUP_WHITE, POPUP_BLACK, textTop, textBottom);
 				baseline += CAIRO_LINE_H;
 			}
 			int barX = ix1 - 7;
 			int thumbHeight = max(7, textHeight * textHeight / contentHeight);
 			int thumbY = textTop + scroll * (textHeight - thumbHeight) / maxScroll;
-			GUI_3DS_FillRect(g_topScreenBuffer, TOP_WIDTH, barX, textTop, barX + 2, textBottom - 1, POPUP_BORDER_DARK);
-			GUI_3DS_FillRect(g_topScreenBuffer, TOP_WIDTH, barX, thumbY, barX + 2, thumbY + thumbHeight - 1, POPUP_WHITE);
+			GUI_3DS_FillRect(dstBuf, TOP_WIDTH, barX, textTop, barX + 2, textBottom - 1, POPUP_BORDER_DARK);
+			GUI_3DS_FillRect(dstBuf, TOP_WIDTH, barX, thumbY, barX + 2, thumbY + thumbHeight - 1, POPUP_WHITE);
 			return;
 		}
 	}
@@ -2215,7 +2305,7 @@ static void GUI_3DS_DrawPopup(const char *text, uint16 spriteID)
 	CairoBounds bounds = Cairo_BlockBounds(wrapped, count, CAIRO_LINE_H, true);
 	int baseline = textTop + (textHeight - 1 - bounds.top - bounds.bottom) / 2;
 	for (int i = 0; i < count; i++) {
-		Cairo_DrawText(g_topScreenBuffer, TOP_WIDTH, TOP_WIDTH / 2, baseline + i * CAIRO_LINE_H,
+		Cairo_DrawText(dstBuf, TOP_WIDTH, TOP_WIDTH / 2, baseline + i * CAIRO_LINE_H,
 			lines[i], POPUP_WHITE, POPUP_BLACK);
 	}
 }
@@ -2247,7 +2337,7 @@ static void DrawSelectionCorners(uint8 *buf, uint8 *mask, int stride,
 	}
 }
 
-static void DrawUnitMarker(const Unit *unit, int x, int y)
+static void DrawUnitMarker(uint8 *buf, uint8 *mask, const Unit *unit, int x, int y)
 {
 	const UnitInfo *info = &g_table_unitInfo[unit->o.type];
 #ifdef __NDS__
@@ -2259,16 +2349,41 @@ static void DrawUnitMarker(const Unit *unit, int x, int y)
 #endif
 	int left = x - radius, right = x + radius;
 	int top = y - radius, bottom = y + radius;
-	DrawSelectionCorners(g_topScreenBuffer, g_topScreenUIMask, TOP_WIDTH, left, top, right, bottom, arm);
+	DrawSelectionCorners(buf, mask, TOP_WIDTH, left, top, right, bottom, arm);
 	if (unit->o.houseID != g_playerHouseID) return;
 	int maxHP = Balance_GetUnitMaxHP(unit);
 	int hp = min(unit->o.hitpoints, maxHP);
 	int width = right - left - 1;
 	int fill = maxHP ? hp * width / maxHP : 0;
 	uint8 color = hp <= maxHP / 4 ? TC_RED : hp <= maxHP / 2 ? TC_YELLOW : TC_GREEN;
-	DrawMarkerRect(g_topScreenBuffer, g_topScreenUIMask, TOP_WIDTH, left, top - 6, right, top - 2, TC_BLACK);
-	if (fill > 0) DrawMarkerRect(g_topScreenBuffer, g_topScreenUIMask, TOP_WIDTH, left + 1, top - 5, left + fill, top - 3, color);
+	DrawMarkerRect(buf, mask, TOP_WIDTH, left, top - 6, right, top - 2, TC_BLACK);
+	if (fill > 0) DrawMarkerRect(buf, mask, TOP_WIDTH, left + 1, top - 5, left + fill, top - 3, color);
 }
+
+#if !defined(__NDS__)
+static void BlitDOS320x200ToEye(uint8 *dstBuf, const uint8 *src, bool transparentZero, int xShift)
+{
+	if (dstBuf == NULL || src == NULL) return;
+	int offsetX = (TOP_WIDTH - SCREEN_WIDTH) / 2;   /* 40 */
+	int offsetY = (TOP_HEIGHT - SCREEN_HEIGHT) / 2; /* 20 */
+	if (xShift == 0 && !transparentZero) {
+		for (int y = 0; y < SCREEN_HEIGHT; y++) {
+			memcpy(dstBuf + ((offsetY + y) * TOP_WIDTH + offsetX), src + y * SCREEN_WIDTH, SCREEN_WIDTH);
+		}
+	} else {
+		for (int y = 0; y < SCREEN_HEIGHT; y++) {
+			const uint8 *sRow = src + y * SCREEN_WIDTH;
+			uint8 *dRow = dstBuf + (offsetY + y) * TOP_WIDTH;
+			for (int x = 0; x < SCREEN_WIDTH; x++) {
+				uint8 px = sRow[x];
+				if (transparentZero && px == 0) continue;
+				int dx = offsetX + x + xShift;
+				if (dx >= 0 && dx < TOP_WIDTH) dRow[dx] = px;
+			}
+		}
+	}
+}
+#endif
 
 static void BlitDOS320x200ToTop(const uint8 *src, bool transparentZero)
 {
@@ -2308,14 +2423,187 @@ static void BlitDOS320x200ToTop(const uint8 *src, bool transparentZero)
 #endif
 }
 
+static inline int OverlayShiftForDisp(int totalDisp, int eyeSign)
+{
+	if (eyeSign == 0 || totalDisp == 0) return 0;
+#if (defined(__3DS__) && !defined(__NDS__)) || defined(TEST_3DS_STEREO)
+	int lSub, rAdd;
+	Stereo3DS_SplitDisparity(totalDisp, &lSub, &rAdd);
+	return (eyeSign < 0) ? -lSub : rAdd;
+#else
+	return 0;
+#endif
+}
+
+static int OverlayGroundShiftAtY(int16 sy, int eyeSign, float slider)
+{
+	if (eyeSign == 0) {
+		(void)sy;
+		(void)slider;
+		return 0;
+	}
+#if (defined(__3DS__) && !defined(__NDS__)) || defined(TEST_3DS_STEREO)
+	return OverlayShiftForDisp(Stereo3DS_GroundDispAtY(sy, slider), eyeSign);
+#else
+	(void)sy;
+	(void)slider;
+	return 0;
+#endif
+}
+
+static int OverlayUnitShiftAtY(int16 sy, int eyeSign, float slider)
+{
+	if (eyeSign == 0) {
+		(void)sy;
+		(void)slider;
+		return 0;
+	}
+#if (defined(__3DS__) && !defined(__NDS__)) || defined(TEST_3DS_STEREO)
+	return OverlayShiftForDisp(Stereo3DS_GetUnitDispAtY(sy, slider), eyeSign);
+#else
+	(void)sy;
+	(void)slider;
+	return 0;
+#endif
+}
+
+static void RenderBattleOverlaysForEye(uint8 *buf, uint8 *mask, int eyeSign, float slider, int cursorDisp, uint16 *wTiles, int wCount, bool toastActive, int16 cx, int16 cy, int scrollX, int scrollY, bool showTargetCursor, uint8 targetRingColor)
+{
+	int count = g_selectedUnitsCount ? g_selectedUnitsCount : 1;
+	for (int i = 0; i < count; i++) {
+		Unit *u = g_selectedUnitsCount ? g_selectedUnits[i] : g_unitSelected;
+		if (!u || !u->o.flags.s.allocated || u->o.flags.s.isNotOnMap || u->o.type >= UNIT_MAX) continue;
+		if (u->o.houseID != g_playerHouseID && (u->o.seenByHouses & (1 << g_playerHouseID)) == 0 && !g_debugScenario) continue;
+		int16 sx, sy;
+		if (GUI_3DS_MapPosToScreenPos(u->o.position, &sx, &sy)) {
+			DrawUnitMarker(buf, mask, u, sx + OverlayUnitShiftAtY(sy, eyeSign, slider), sy);
+		}
+	}
+
+	/* Visual sand-vibration & warning rings for Fremen drops, Thumpers, and Devastator fuses */
+	if (Balance_IsEnabled() && g_activeDevastatorFuses > 0) {
+		PoolFindStruct wfind;
+		wfind.houseID = HOUSE_INVALID;
+		wfind.index   = 0xFFFF;
+		wfind.type    = UNIT_DEVASTATOR;
+		while (true) {
+			Unit *wu = Unit_Find(&wfind);
+			if (wu == NULL) break;
+			if (wu->o.index >= UNIT_INDEX_MAX) continue;
+			const UnitExt *ext = &g_unitExt[wu->o.index];
+
+			if (ext->destructTimer > 0 && !wu->o.flags.s.isNotOnMap) {
+				int16 sx, sy;
+				if (GUI_3DS_MapPosToScreenPos(wu->o.position, &sx, &sy)) {
+					uint8 col = ((g_timerGUI / 6) & 1) ? 8 : 254;
+					char dlbl[16];
+					snprintf(dlbl, sizeof(dlbl), "%us!", (unsigned)((ext->destructTimer + 59) / 60));
+					GUI_3DS_DrawText(buf, TOP_WIDTH, (int16)(sx + OverlayUnitShiftAtY(sy, eyeSign, slider) - 8), (int16)max(2, sy - 22), dlbl, col);
+				}
+			}
+		}
+	}
+
+	for (int h = 0; h < HOUSE_MAX; h++) {
+		if (!g_pendingFremen[h].active) continue;
+		int16 sx, sy;
+		tile32 fpos = Tile_Center(Tile_UnpackTile(g_pendingFremen[h].targetTile));
+		if (GUI_3DS_MapPosToScreenPos(fpos, &sx, &sy)) {
+			int px = sx + OverlayGroundShiftAtY(sy, eyeSign, slider);
+			int r = 4 + (int)((g_timerGUI / 2) % 12);
+			GUI_3DS_DrawRect(buf, TOP_WIDTH, px - r, sy - r, px + r, sy + r, 118);
+			GUI_3DS_DrawRect(buf, TOP_WIDTH, px - r - 1, sy - r - 1, px + r + 1, sy + r + 1, 254);
+		}
+	}
+
+	/* Draw indestructible black Thumper devices calling Sandworms (10s) */
+	for (int i = 0; i < MAX_PENDING_WORMS; i++) {
+		if (!g_pendingWorms[i].active) continue;
+		int16 sx, sy;
+		tile32 wpos = Tile_Center(Tile_UnpackTile(g_pendingWorms[i].targetTile));
+		if (GUI_3DS_MapPosToScreenPos(wpos, &sx, &sy)) {
+			int px = sx + OverlayGroundShiftAtY(sy, eyeSign, slider);
+			int pulse = (int)((g_timerGUI / 2) % 12);
+			int r = 5 + pulse;
+			GUI_3DS_DrawRect(buf, TOP_WIDTH, px - r, sy - r, px + r, sy + r, (pulse < 4) ? 118 : 13);
+			int pistonY = ((g_timerGUI / 6) & 1) ? -2 : 0;
+			GUI_3DS_FillRect(buf, TOP_WIDTH, px - 5, sy + 1, px + 5, sy + 4, 12);
+			GUI_3DS_FillRect(buf, TOP_WIDTH, px - 3, sy - 6, px + 3, sy + 2, 12);
+			GUI_3DS_DrawRect(buf, TOP_WIDTH, px - 3, sy - 6, px + 3, sy + 2, 14);
+			GUI_3DS_FillRect(buf, TOP_WIDTH, px - 2, sy - 9 + pistonY, px + 2, sy - 6 + pistonY, 13);
+			GUI_3DS_PutPixel(buf, TOP_WIDTH, px, sy - 3, ((g_timerGUI / 8) & 1) ? 8 : 118);
+		}
+	}
+
+	/* Concrete Wall 1..5 tile drag preview */
+	for (int wi = 0; wi < wCount; wi++) {
+		int16 sx, sy;
+		tile32 wp = Tile_Center(Tile_UnpackTile(wTiles[wi]));
+		if (GUI_3DS_MapPosToScreenPos(wp, &sx, &sy)) {
+			int px = sx + OverlayGroundShiftAtY(sy, eyeSign, slider);
+			int half = (TOP_WIDTH == 256) ? 8 : 12;
+			uint8 col = (wi == 0 || Structure_IsValidBuildLocation(wTiles[wi], STRUCTURE_WALL) != 0) ? 147 : 8;
+			GUI_3DS_DrawRect(buf, TOP_WIDTH, px - half, sy - half, px + half, sy + half, col);
+			GUI_3DS_DrawRect(buf, TOP_WIDTH, px - half + 1, sy - half + 1, px + half - 1, sy + half - 1, 254);
+		}
+	}
+
+	/* Draw Active Box Selection (at glass plane) */
+	if (g_boxSelectActive && (abs(g_boxSelectCurrX - g_boxSelectStartX) >= 4 || abs(g_boxSelectCurrY - g_boxSelectStartY) >= 4)) {
+		int16 x1 = g_boxSelectStartX;
+		int16 y1 = g_boxSelectStartY;
+		int16 x2 = g_boxSelectCurrX;
+		int16 y2 = g_boxSelectCurrY;
+
+		GUI_3DS_DrawRect(buf, TOP_WIDTH, x1, y1, x2, y2, 147); /* Bright green box */
+		GUI_3DS_DrawRect(buf, TOP_WIDTH, x1 + 1, y1 + 1, x2 - 1, y2 - 1, 254); /* White inner line */
+	}
+
+	if (toastActive && !g_3dsModalMessageActive) {
+		const int w = 216, h = 24;
+		int toastOff = (eyeSign != 0) ? OverlayShiftForDisp(-(int)(slider * 2.0f + 0.5f), eyeSign) : 0;
+		const int x0 = clamp((TOP_WIDTH - w) / 2 + toastOff, 0, TOP_WIDTH - w), y0 = 10;
+		GUI_3DS_FillRect(buf, TOP_WIDTH, x0, y0, x0 + w - 1, y0 + h - 1, 0);
+		GUI_3DS_DrawRect(buf, TOP_WIDTH, x0, y0, x0 + w - 1, y0 + h - 1, 27);
+		for (int py = y0; py < y0 + h; py++) {
+			memset(mask + py * TOP_WIDTH + x0, 2, w);
+		}
+		Cairo_DrawText(buf, TOP_WIDTH, x0 + w / 2, y0 + 16, s_toastText, 216, CAIRO_NO_SHADOW);
+	}
+
+	/* Draw Cursor (hidden during modal dialog message) */
+	if (!g_3dsModalMessageActive) {
+		int16 drawCx = (int16)(cx + OverlayShiftForDisp(cursorDisp, eyeSign));
+		if (scrollX != 0 || scrollY != 0) {
+			GUI_3DS_DrawScrollCursor(buf, TOP_WIDTH, drawCx, cy, scrollX, scrollY);
+		} else if (showTargetCursor) {
+			GUI_3DS_DrawTargetCursor(buf, TOP_WIDTH, drawCx, cy, targetRingColor);
+		} else {
+			GUI_3DS_DrawCursor(buf, TOP_WIDTH, drawCx, cy);
+		}
+	}
+}
+
 void GUI_3DS_RenderTopScreen(void)
 {
 	if (g_topScreenBuffer == NULL || s_launchActive) return;
+#if !defined(__NDS__)
+	g_3dsStereoActive = false;
+	const bool wantStereo = (s_stereoSlider > 0.01f && g_topScreenBufferRight != NULL);
+#endif
 	if (s_strategicActive) { StrategicTop(); return; }
  if(g_3dsModalMessageActive) {
   memcpy(g_topScreenBuffer,s_messageTop,sizeof(s_messageTop));
   memcpy(g_topScreenUIMask,s_messageTopMask,sizeof(s_messageTopMask));
-  GUI_3DS_DrawPopup(s_messageText, s_messageSpriteID);
+  GUI_3DS_DrawPopupForEye(g_topScreenBuffer, g_topScreenUIMask, s_messageText, s_messageSpriteID);
+#if !defined(__NDS__)
+  if (wantStereo && s_messageStereoValid) {
+   memcpy(g_topScreenBufferRight, s_messageTopRight, sizeof(s_messageTopRight));
+   memcpy(g_topScreenUIMaskRight, s_messageTopMaskRight, sizeof(s_messageTopMaskRight));
+   GUI_3DS_DrawPopupForEye(g_topScreenBufferRight, g_topScreenUIMaskRight, s_messageText, s_messageSpriteID);
+   g_3dsStereoActive = true;
+  }
+#endif
   return;
  }
  if(s_resultsActive && !CustomDialog()) {
@@ -2329,9 +2617,6 @@ void GUI_3DS_RenderTopScreen(void)
 
 	/* 0. House Selection Screen: Centered Ornate House Name + Description (no crest on top screen) */
 	if (g_3dsHousePickerActive) {
-		memset(g_topScreenBuffer, 0, TOP_WIDTH * TOP_HEIGHT);
-		memset(g_topScreenUIMask, 2, sizeof(g_topScreenUIMask));
-
 		/* Still cache crests from SCREEN_1 so the Save/Load screen can preview them later. */
 		uint8 *herald = GFX_Screen_Get_ByIndex(SCREEN_1);
 		if (herald == NULL) herald = src;
@@ -2376,9 +2661,36 @@ void GUI_3DS_RenderTopScreen(void)
 		int titleH = 20;
 		int gap = 14;
 		int startY = max(12, (TOP_HEIGHT - (titleH + gap + descH)) / 2);
+		int titleW = GUI_3DS_GetIntroFontWidth(houseNames[focus]);
+		int baseTitleX = max(0, (TOP_WIDTH - titleW) / 2);
 
-		GUI_3DS_DrawTitleTextTopCentered(startY, houseNames[focus], 119, 112);
-
+#if !defined(__NDS__)
+		int eyes = wantStereo ? 2 : 1;
+		int titleDepth = wantStereo ? -(int)(s_stereoSlider * 1.0f + 0.5f) : 0;
+		int descDepth  = wantStereo ?  (int)(s_stereoSlider * 2.0f + 0.5f) : 0;
+		for (int eye = 0; eye < eyes; eye++) {
+			uint8 *dstBuf  = (eye == 0) ? g_topScreenBuffer : g_topScreenBufferRight;
+			uint8 *dstMask = (eye == 0) ? g_topScreenUIMask : g_topScreenUIMaskRight;
+			int sign = wantStereo ? ((eye == 0) ? -1 : +1) : 0;
+			memset(dstBuf, 0, TOP_WIDTH * TOP_HEIGHT);
+			memset(dstMask, 2, TOP_WIDTH * TOP_HEIGHT);
+			GUI_3DS_DrawIntroFontText(dstBuf, TOP_WIDTH, baseTitleX + sign * titleDepth, startY, houseNames[focus], 119, 112);
+			int curY = startY + titleH + gap;
+			for (int i = 0; i < numLines; i++) {
+				if (lines[i][0] == '\0') {
+					curY += 8;
+				} else {
+					Cairo_DrawText(dstBuf, TOP_WIDTH, TOP_WIDTH / 2 + sign * descDepth,
+						curY + CAIRO_BASE_ROW, lines[i], 15, CAIRO_NO_SHADOW);
+					curY += CAIRO_LINE_H;
+				}
+			}
+		}
+		if (wantStereo) g_3dsStereoActive = true;
+#else
+		memset(g_topScreenBuffer, 0, TOP_WIDTH * TOP_HEIGHT);
+		memset(g_topScreenUIMask, 2, sizeof(g_topScreenUIMask));
+		GUI_3DS_DrawIntroFontText(g_topScreenBuffer, TOP_WIDTH, baseTitleX, startY, houseNames[focus], 119, 112);
 		int curY = startY + titleH + gap;
 		for (int i = 0; i < numLines; i++) {
 			if (lines[i][0] == '\0') {
@@ -2389,6 +2701,7 @@ void GUI_3DS_RenderTopScreen(void)
 				curY += CAIRO_LINE_H;
 			}
 		}
+#endif
 		return;
 	}
 
@@ -2411,6 +2724,24 @@ void GUI_3DS_RenderTopScreen(void)
 
 	/* 2. Title Screen: show planet background with Dune 2 title artwork overlaid on top screen */
 	if (GUI_3DS_IsTitleMenu()) {
+#if !defined(__NDS__)
+		if (wantStereo) {
+			uint8 *art = GFX_Screen_Get_ByIndex(SCREEN_1);
+			if (art == NULL) art = src;
+			int bgDepth   = (int)(s_stereoSlider * 4.0f + 0.5f);
+			int logoDepth = -(int)(s_stereoSlider * 1.0f + 0.5f);
+			memset(g_topScreenUIMaskRight, 0, sizeof(g_topScreenUIMaskRight));
+			for (int eye = 0; eye < 2; eye++) {
+				uint8 *dstBuf = (eye == 0) ? g_topScreenBuffer : g_topScreenBufferRight;
+				int sign = (eye == 0) ? -1 : +1;
+				memset(dstBuf, 0, TOP_WIDTH * TOP_HEIGHT);
+				if (s_planetBgValid) BlitDOS320x200ToEye(dstBuf, s_planetBg, true, sign * bgDepth);
+				if (art != NULL) BlitDOS320x200ToEye(dstBuf, art, true, sign * logoDepth);
+			}
+			g_3dsStereoActive = true;
+			return;
+		}
+#endif
 		memset(g_topScreenBuffer, 0, TOP_WIDTH * TOP_HEIGHT);
 		if (s_planetBgValid) BlitDOS320x200ToTop(s_planetBg, true);
 		uint8 *art = GFX_Screen_Get_ByIndex(SCREEN_1);
@@ -2423,15 +2754,66 @@ void GUI_3DS_RenderTopScreen(void)
 
 	if (CustomDialog()) {
 		if (s_dialogWindow != NULL && (s_dialogWindow->stringID == STR_SELECT_A_SAVED_GAME_TO_LOAD || s_dialogWindow->stringID == STR_SELECT_A_POSITION_TO_SAVE_TO)) {
+			int slot = s_dialogFocus;
+#if !defined(__NDS__)
+			int eyes = wantStereo ? 2 : 1;
+			int crestDepth = wantStereo ? -(int)(s_stereoSlider * 1.0f + 0.5f) : 0;
+			int infoDepth  = wantStereo ?  (int)(s_stereoSlider * 2.0f + 0.5f) : 0;
+			for (int eye = 0; eye < eyes; eye++) {
+				uint8 *dstBuf  = (eye == 0) ? g_topScreenBuffer : g_topScreenBufferRight;
+				uint8 *dstMask = (eye == 0) ? g_topScreenUIMask : g_topScreenUIMaskRight;
+				int sign = wantStereo ? ((eye == 0) ? -1 : +1) : 0;
+				memset(dstBuf, 0, TOP_WIDTH * TOP_HEIGHT);
+				memset(dstMask, 2, TOP_WIDTH * TOP_HEIGHT);
+				if (slot >= 0 && slot < 5 && s_saveSlots[slot].used) {
+					uint8 hID = s_saveSlots[slot].houseID;
+					int crestIdx = (hID == HOUSE_ATREIDES) ? 0 : ((hID == HOUSE_ORDOS) ? 1 : 2);
+					static const char *hNames[3] = {"Atreides", "Ordos", "Harkonnen"};
+					if (s_heraldCrestsValid) {
+						int dstBaseX = 14 + sign * crestDepth;
+						int dstBaseY = (TOP_HEIGHT - 64 * 2) / 2; /* 56 */
+						for (int cy = 0; cy < 64; cy++) {
+							const uint8 *srcRow = s_heraldCrests[crestIdx] + cy * 84;
+							for (int cx = 0; cx < 84; cx++) {
+								uint8 px = srcRow[cx];
+								int dx = dstBaseX + cx * 2;
+								int dy = dstBaseY + cy * 2;
+								if (dx < 0 || dx + 1 >= TOP_WIDTH) continue;
+								dstBuf[dy * TOP_WIDTH + dx] = px;
+								dstBuf[dy * TOP_WIDTH + dx + 1] = px;
+								dstBuf[(dy + 1) * TOP_WIDTH + dx] = px;
+								dstBuf[(dy + 1) * TOP_WIDTH + dx + 1] = px;
+								dstMask[dy * TOP_WIDTH + dx] = 0;
+								dstMask[dy * TOP_WIDTH + dx + 1] = 0;
+								dstMask[(dy + 1) * TOP_WIDTH + dx] = 0;
+								dstMask[(dy + 1) * TOP_WIDTH + dx + 1] = 0;
+							}
+						}
+						int bottomCoverY = dstBaseY + 64 * 2 - 2;
+						if (bottomCoverY < TOP_HEIGHT) {
+							memset(dstBuf + bottomCoverY * TOP_WIDTH, 0, (TOP_HEIGHT - bottomCoverY) * TOP_WIDTH);
+						}
+					}
+					int tx = 198 + sign * infoDepth;
+					GUI_3DS_DrawIntroFontText(dstBuf, TOP_WIDTH, tx, 72, hNames[crestIdx], 119, 112);
+					char missionLine[64];
+					snprintf(missionLine, sizeof(missionLine), L10N("Mission %u", "Misija %u"), (unsigned)s_saveSlots[slot].mission);
+					GUI_3DS_DrawText(dstBuf, TOP_WIDTH, (int16)tx, 108, missionLine, 15);
+					GUI_3DS_DrawText(dstBuf, TOP_WIDTH, (int16)tx, 128, s_saveSlots[slot].dateStr, 110);
+				} else if (slot >= 0 && slot < 5) {
+					const char *emptyStr = L10N("Empty Slot", "Tuščia vieta");
+					Cairo_DrawText(dstBuf, TOP_WIDTH, TOP_WIDTH / 2 + sign * infoDepth, TOP_HEIGHT / 2 + 4, emptyStr, 110, 0);
+				}
+			}
+			if (wantStereo) g_3dsStereoActive = true;
+#else
 			memset(g_topScreenBuffer, 0, TOP_WIDTH * TOP_HEIGHT);
 			memset(g_topScreenUIMask, 2, sizeof(g_topScreenUIMask));
-			int slot = s_dialogFocus;
 			if (slot >= 0 && slot < 5 && s_saveSlots[slot].used) {
 				uint8 hID = s_saveSlots[slot].houseID;
 				int crestIdx = (hID == HOUSE_ATREIDES) ? 0 : ((hID == HOUSE_ORDOS) ? 1 : 2);
 				static const char *hNames[3] = {"Atreides", "Ordos", "Harkonnen"};
 				if (s_heraldCrestsValid) {
-#ifdef __NDS__
 					int dstBaseX = 8;
 					int dstBaseY = (TOP_HEIGHT - 64) / 2;
 					for (int cy = 0; cy < 63; cy++) {
@@ -2439,48 +2821,17 @@ void GUI_3DS_RenderTopScreen(void)
 						memcpy(g_topScreenBuffer + (dstBaseY + cy) * TOP_WIDTH + dstBaseX, srcRow, 84);
 						memset(g_topScreenUIMask + (dstBaseY + cy) * TOP_WIDTH + dstBaseX, 0, 84);
 					}
-#else
-					int dstBaseX = 14;
-					int dstBaseY = (TOP_HEIGHT - 64 * 2) / 2; /* 56 */
-					for (int cy = 0; cy < 64; cy++) {
-						const uint8 *srcRow = s_heraldCrests[crestIdx] + cy * 84;
-						for (int cx = 0; cx < 84; cx++) {
-							uint8 px = srcRow[cx];
-							int dx = dstBaseX + cx * 2;
-							int dy = dstBaseY + cy * 2;
-							g_topScreenBuffer[dy * TOP_WIDTH + dx] = px;
-							g_topScreenBuffer[dy * TOP_WIDTH + dx + 1] = px;
-							g_topScreenBuffer[(dy + 1) * TOP_WIDTH + dx] = px;
-							g_topScreenBuffer[(dy + 1) * TOP_WIDTH + dx + 1] = px;
-							g_topScreenUIMask[dy * TOP_WIDTH + dx] = 0;
-							g_topScreenUIMask[dy * TOP_WIDTH + dx + 1] = 0;
-							g_topScreenUIMask[(dy + 1) * TOP_WIDTH + dx] = 0;
-							g_topScreenUIMask[(dy + 1) * TOP_WIDTH + dx + 1] = 0;
-						}
-					}
-					int bottomCoverY = dstBaseY + 64 * 2 - 2;
-					if (bottomCoverY < TOP_HEIGHT) {
-						memset(g_topScreenBuffer + bottomCoverY * TOP_WIDTH, 0, (TOP_HEIGHT - bottomCoverY) * TOP_WIDTH);
-					}
-#endif
 				}
-#ifdef __NDS__
 				GUI_3DS_DrawIntroFontText(g_topScreenBuffer, TOP_WIDTH, 100, 62, hNames[crestIdx], 119, 112);
 				char missionLine[64];
 				snprintf(missionLine, sizeof(missionLine), L10N("Mission %u", "Misija %u"), (unsigned)s_saveSlots[slot].mission);
 				GUI_3DS_DrawText(g_topScreenBuffer, TOP_WIDTH, 100, 96, missionLine, 15);
 				GUI_3DS_DrawText(g_topScreenBuffer, TOP_WIDTH, 100, 116, s_saveSlots[slot].dateStr, 110);
-#else
-				GUI_3DS_DrawIntroFontText(g_topScreenBuffer, TOP_WIDTH, 198, 72, hNames[crestIdx], 119, 112);
-				char missionLine[64];
-				snprintf(missionLine, sizeof(missionLine), L10N("Mission %u", "Misija %u"), (unsigned)s_saveSlots[slot].mission);
-				GUI_3DS_DrawText(g_topScreenBuffer, TOP_WIDTH, 198, 108, missionLine, 15);
-				GUI_3DS_DrawText(g_topScreenBuffer, TOP_WIDTH, 198, 128, s_saveSlots[slot].dateStr, 110);
-#endif
 			} else if (slot >= 0 && slot < 5) {
 				const char *emptyStr = L10N("Empty Slot", "Tuščia vieta");
 				Cairo_DrawText(g_topScreenBuffer, TOP_WIDTH, TOP_WIDTH / 2, TOP_HEIGHT / 2 + 4, emptyStr, 110, 0);
 			}
+#endif
 			return;
 		}
 		/* Keep top screen clean during dialog: no yellow background or extra UI! */
@@ -2489,6 +2840,40 @@ void GUI_3DS_RenderTopScreen(void)
 			return;
 		}
 		if (s_pauseValid) {
+#if !defined(__NDS__)
+			bool pauseStereo = wantStereo && s_pauseStereoValid;
+			int eyes = pauseStereo ? 2 : 1;
+			int pauseDepth = pauseStereo ? -(int)(s_stereoSlider * 1.0f + 0.5f) : 0;
+			if (pauseStereo) memset(g_topScreenUIMaskRight, 0, sizeof(g_topScreenUIMaskRight));
+			for (int eye = 0; eye < eyes; eye++) {
+				const uint8 *snap = (eye == 0) ? s_pauseSnapshot : s_pauseSnapshotRight;
+				uint8 *dpBuf  = (eye == 0) ? g_topScreenBuffer : g_topScreenBufferRight;
+				uint8 *dpMask = (eye == 0) ? g_topScreenUIMask : g_topScreenUIMaskRight;
+				int sign = pauseStereo ? ((eye == 0) ? -1 : +1) : 0;
+				for (int y = 0; y < TOP_HEIGHT; y++) {
+					const uint8 *sp = snap + y * TOP_WIDTH;
+					uint8 *dp = dpBuf + y * TOP_WIDTH;
+					for (int x = 0; x < TOP_WIDTH; x++) dp[x] = (((x + y) & 1) != 0) ? 0 : sp[x];
+				}
+				if ((g_timerGUI % 60) < 40) {
+					const char *pauseStr = L10N("PAUSED", "PAUZĖ");
+					int pw = GUI_3DS_GetIntroFontWidth(pauseStr);
+					int px = max(0, (TOP_WIDTH - pw) / 2) + sign * pauseDepth;
+					int py = (TOP_HEIGHT - 20) / 2;
+					GUI_3DS_FillRect(dpBuf, TOP_WIDTH, px - 12, py - 6, px + pw + 11, py + 22, 0);
+					GUI_3DS_DrawRect(dpBuf, TOP_WIDTH, px - 12, py - 6, px + pw + 11, py + 22, 8);
+					for (int by = py - 6; by <= py + 22; by++) {
+						if (by >= 0 && by < TOP_HEIGHT) {
+							int mx0 = max(0, px - 12);
+							int mx1 = min(TOP_WIDTH, px + pw + 12);
+							if (mx1 > mx0) memset(dpMask + by * TOP_WIDTH + mx0, 2, mx1 - mx0);
+						}
+					}
+					GUI_3DS_DrawIntroFontText(dpBuf, TOP_WIDTH, px, py, pauseStr, 8, 0);
+				}
+			}
+			if (pauseStereo) g_3dsStereoActive = true;
+#else
 			/* Paused battle: dimmed frozen battlefield with a blinking bright red PAUSE indicator. */
 			for (int y = 0; y < TOP_HEIGHT; y++) {
 				const uint8 *sp = s_pauseSnapshot + y * TOP_WIDTH;
@@ -2509,6 +2894,7 @@ void GUI_3DS_RenderTopScreen(void)
 				}
 				GUI_3DS_DrawIntroFontText(g_topScreenBuffer, TOP_WIDTH, px, py, pauseStr, 8, 0);
 			}
+#endif
 			return;
 		}
 	}
@@ -2523,6 +2909,13 @@ void GUI_3DS_RenderTopScreen(void)
 	/* 4. IN BATTLE MODE (GM_NORMAL):
 	 * OpenDUNE renders the complete, animated battlefield into SCREEN_0 at X: 0..239, Y: 40..199. */
 	s_pauseValid = false;
+#if defined(__3DS__) && !defined(__NDS__)
+	bool useBattleStereo = wantStereo;
+	if (useBattleStereo) {
+		Stereo3DS_RenderBattlefield(g_topScreenBuffer, g_topScreenBufferRight, s_stereoSlider);
+		memset(g_topScreenUIMaskRight, 0, sizeof(g_topScreenUIMaskRight));
+	} else
+#endif
 	if (src != NULL) {
 #ifdef __NDS__
 		/* Fast unrolled 16:15 horizontal and 6:5 vertical scaler: 240x160 -> 256x192.
@@ -2583,148 +2976,54 @@ void GUI_3DS_RenderTopScreen(void)
 		memset(g_topScreenBuffer, 0, TOP_WIDTH * TOP_HEIGHT);
 	}
 
-	int count = g_selectedUnitsCount ? g_selectedUnitsCount : 1;
-	for (int i = 0; i < count; i++) {
-		Unit *u = g_selectedUnitsCount ? g_selectedUnits[i] : g_unitSelected;
-		if (!u || !u->o.flags.s.allocated || u->o.flags.s.isNotOnMap || u->o.type >= UNIT_MAX) continue;
-		if (u->o.houseID != g_playerHouseID && (u->o.seenByHouses & (1 << g_playerHouseID)) == 0 && !g_debugScenario) continue;
-		int16 sx, sy;
-		if (GUI_3DS_MapPosToScreenPos(u->o.position, &sx, &sy)) DrawUnitMarker(u, sx, sy);
+	uint16 wTiles[5] = {0};
+	int wCount = 0;
+	if (g_selectionType == SELECTIONTYPE_PLACE && g_wallDrag.active) {
+		uint16 cursorTile = GUI_3DS_ScreenPosToTile(g_cursor3DS_X, g_cursor3DS_Y);
+		Balance_WallDragUpdate(cursorTile);
+		wCount = Balance_WallDragGetTiles(wTiles);
 	}
 
-	/* Visual sand-vibration & warning rings for Fremen drops, Thumpers, and Devastator fuses */
-	{
-		if (Balance_IsEnabled() && g_activeDevastatorFuses > 0) {
-			PoolFindStruct wfind;
-			wfind.houseID = HOUSE_INVALID;
-			wfind.index   = 0xFFFF;
-			wfind.type    = UNIT_DEVASTATOR;
-			while (true) {
-				Unit *wu = Unit_Find(&wfind);
-				if (wu == NULL) break;
-				if (wu->o.index >= UNIT_INDEX_MAX) continue;
-				const UnitExt *ext = &g_unitExt[wu->o.index];
-
-				if (ext->destructTimer > 0 && !wu->o.flags.s.isNotOnMap) {
-					int16 sx, sy;
-					if (GUI_3DS_MapPosToScreenPos(wu->o.position, &sx, &sy)) {
-						uint8 col = ((g_timerGUI / 6) & 1) ? 8 : 254;
-						char dlbl[16];
-						snprintf(dlbl, sizeof(dlbl), "%us!", (unsigned)((ext->destructTimer + 59) / 60));
-						GUI_3DS_DrawText(g_topScreenBuffer, TOP_WIDTH, sx - 8, max(2, sy - 22), dlbl, col);
-					}
-				}
-			}
-		}
-
-		for (int h = 0; h < HOUSE_MAX; h++) {
-			if (!g_pendingFremen[h].active) continue;
-			int16 sx, sy;
-			tile32 fpos = Tile_Center(Tile_UnpackTile(g_pendingFremen[h].targetTile));
-			if (GUI_3DS_MapPosToScreenPos(fpos, &sx, &sy)) {
-				int r = 4 + (int)((g_timerGUI / 2) % 12);
-				GUI_3DS_DrawRect(g_topScreenBuffer, TOP_WIDTH, sx - r, sy - r, sx + r, sy + r, 118);
-				GUI_3DS_DrawRect(g_topScreenBuffer, TOP_WIDTH, sx - r - 1, sy - r - 1, sx + r + 1, sy + r + 1, 254);
-			}
-		}
-
-		/* Draw indestructible black Thumper devices calling Sandworms (10s) */
-		for (int i = 0; i < MAX_PENDING_WORMS; i++) {
-			if (!g_pendingWorms[i].active) continue;
-			int16 sx, sy;
-			tile32 wpos = Tile_Center(Tile_UnpackTile(g_pendingWorms[i].targetTile));
-			if (GUI_3DS_MapPosToScreenPos(wpos, &sx, &sy)) {
-				/* Subtle pounding shockwave ring */
-				int pulse = (int)((g_timerGUI / 2) % 12);
-				int r = 5 + pulse;
-				GUI_3DS_DrawRect(g_topScreenBuffer, TOP_WIDTH, sx - r, sy - r, sx + r, sy + r, (pulse < 4) ? 118 : 13);
-				/* Black mechanical Thumper planted in the sand with animated piston */
-				int pistonY = ((g_timerGUI / 6) & 1) ? -2 : 0;
-				GUI_3DS_FillRect(g_topScreenBuffer, TOP_WIDTH, sx - 5, sy + 1, sx + 5, sy + 4, 12);  /* black base plate */
-				GUI_3DS_FillRect(g_topScreenBuffer, TOP_WIDTH, sx - 3, sy - 6, sx + 3, sy + 2, 12);  /* black body */
-				GUI_3DS_DrawRect(g_topScreenBuffer, TOP_WIDTH, sx - 3, sy - 6, sx + 3, sy + 2, 14);  /* metallic outline */
-				GUI_3DS_FillRect(g_topScreenBuffer, TOP_WIDTH, sx - 2, sy - 9 + pistonY, sx + 2, sy - 6 + pistonY, 13); /* piston */
-				GUI_3DS_PutPixel(g_topScreenBuffer, TOP_WIDTH, sx, sy - 3, ((g_timerGUI / 8) & 1) ? 8 : 118); /* indicator LED */
-			}
-		}
-
-		/* Concrete Wall 1..5 tile drag preview */
-		if (g_selectionType == SELECTIONTYPE_PLACE && g_wallDrag.active) {
-			uint16 cursorTile = GUI_3DS_ScreenPosToTile(g_cursor3DS_X, g_cursor3DS_Y);
-			Balance_WallDragUpdate(cursorTile);
-			uint16 wTiles[5];
-			int wCount = Balance_WallDragGetTiles(wTiles);
-			for (int wi = 0; wi < wCount; wi++) {
-				int16 sx, sy;
-				tile32 wp = Tile_Center(Tile_UnpackTile(wTiles[wi]));
-				if (GUI_3DS_MapPosToScreenPos(wp, &sx, &sy)) {
-					int half = (TOP_WIDTH == 256) ? 8 : 12;
-					uint8 col = (wi == 0 || Structure_IsValidBuildLocation(wTiles[wi], STRUCTURE_WALL) != 0) ? 147 : 8;
-					GUI_3DS_DrawRect(g_topScreenBuffer, TOP_WIDTH, sx - half, sy - half, sx + half, sy + half, col);
-					GUI_3DS_DrawRect(g_topScreenBuffer, TOP_WIDTH, sx - half + 1, sy - half + 1, sx + half - 1, sy + half - 1, 254);
-				}
-			}
-		}
-	}
-
-	/* Draw Active Box Selection */
-	if (g_boxSelectActive && (abs(g_boxSelectCurrX - g_boxSelectStartX) >= 4 || abs(g_boxSelectCurrY - g_boxSelectStartY) >= 4)) {
-		int16 x1 = g_boxSelectStartX;
-		int16 y1 = g_boxSelectStartY;
-		int16 x2 = g_boxSelectCurrX;
-		int16 y2 = g_boxSelectCurrY;
-
-		GUI_3DS_DrawRect(g_topScreenBuffer, TOP_WIDTH, x1, y1, x2, y2, 147); /* Bright green box */
-		GUI_3DS_DrawRect(g_topScreenBuffer, TOP_WIDTH, x1 + 1, y1 + 1, x2 - 1, y2 - 1, 254); /* White inner line */
-	}
-
+	bool toastActive = false;
 	if (s_toastText[0] != '\0') {
 		if ((int32)(s_toastUntilTick - g_timerGUI) > 0) {
-			if (!g_3dsModalMessageActive) {
-				const int w = 216, h = 24;
-				const int x0 = (TOP_WIDTH - w) / 2, y0 = 10;
-				GUI_3DS_FillRect(g_topScreenBuffer, TOP_WIDTH, x0, y0, x0 + w - 1, y0 + h - 1, 0);
-				GUI_3DS_DrawRect(g_topScreenBuffer, TOP_WIDTH, x0, y0, x0 + w - 1, y0 + h - 1, 27);
-				for (int py = y0; py < y0 + h; py++) {
-					memset(g_topScreenUIMask + py * TOP_WIDTH + x0, 2, w);
-				}
-				Cairo_DrawText(g_topScreenBuffer, TOP_WIDTH, TOP_WIDTH / 2, y0 + 16, s_toastText, 216, CAIRO_NO_SHADOW);
-			}
+			toastActive = true;
 		} else {
 			s_toastText[0] = '\0';
 		}
 	}
 
-	/* Draw Cursor (hidden during modal dialog message) */
-	if (!g_3dsModalMessageActive) {
-		int16 cx = g_cursor3DS_X;
-		int16 cy = g_cursor3DS_Y;
-
+	int16 cx = g_cursor3DS_X;
+	int16 cy = g_cursor3DS_Y;
 #ifdef __NDS__
-		const int edgeMargin = 8;
+	const int edgeMargin = 8;
 #else
-		const int edgeMargin = 12;
+	const int edgeMargin = 12;
 #endif
-		int scrollX = (!g_boxSelectActive) ? ((cx <= edgeMargin) ? -1 : ((cx >= TOP_WIDTH - 1 - edgeMargin) ? 1 : 0)) : 0;
-		int scrollY = (!g_boxSelectActive) ? ((cy <= edgeMargin) ? -1 : ((cy >= TOP_HEIGHT - 1 - edgeMargin) ? 1 : 0)) : 0;
+	int scrollX = (!g_boxSelectActive) ? ((cx <= edgeMargin) ? -1 : ((cx >= TOP_WIDTH - 1 - edgeMargin) ? 1 : 0)) : 0;
+	int scrollY = (!g_boxSelectActive) ? ((cy <= edgeMargin) ? -1 : ((cy >= TOP_HEIGHT - 1 - edgeMargin) ? 1 : 0)) : 0;
+	bool isBoxDragging = g_boxSelectActive && (abs(g_boxSelectCurrX - g_boxSelectStartX) >= 4 || abs(g_boxSelectCurrY - g_boxSelectStartY) >= 4);
+	bool hasFriendlyUnitSelected = (g_selectedUnitsCount > 0) ||
+	    (g_unitSelected != NULL && g_unitSelected->o.flags.s.allocated && !g_unitSelected->o.flags.s.isNotOnMap && g_unitSelected->o.houseID == g_playerHouseID);
+	bool showTargetCursor = (scrollX == 0 && scrollY == 0) &&
+	    !GUI_3DS_IsMenuOrDialogActive() && !GUI_3DS_CustomMenuActive() &&
+	    g_selectionType != SELECTIONTYPE_PLACE && !isBoxDragging &&
+	    (g_selectionType == SELECTIONTYPE_TARGET || hasFriendlyUnitSelected);
+	uint8 targetRingColor = showTargetCursor
+		? ((CursorOverEnemy(cx, cy) || (g_selectionType == SELECTIONTYPE_TARGET && (g_unitHouseMissile != NULL || g_fremenTargetMode))) ? 8 : 254)
+		: 254;
 
-		if (scrollX != 0 || scrollY != 0) {
-			GUI_3DS_DrawScrollCursor(g_topScreenBuffer, TOP_WIDTH, cx, cy, scrollX, scrollY);
-		} else {
-			bool isBoxDragging = g_boxSelectActive && (abs(g_boxSelectCurrX - g_boxSelectStartX) >= 4 || abs(g_boxSelectCurrY - g_boxSelectStartY) >= 4);
-			bool hasFriendlyUnitSelected = (g_selectedUnitsCount > 0) ||
-			    (g_unitSelected != NULL && g_unitSelected->o.flags.s.allocated && !g_unitSelected->o.flags.s.isNotOnMap && g_unitSelected->o.houseID == g_playerHouseID);
-			bool showTargetCursor = !GUI_3DS_IsMenuOrDialogActive() && !GUI_3DS_CustomMenuActive() &&
-			    g_selectionType != SELECTIONTYPE_PLACE && !isBoxDragging &&
-			    (g_selectionType == SELECTIONTYPE_TARGET || hasFriendlyUnitSelected);
-			if (showTargetCursor) {
-				uint8 ringColor = (CursorOverEnemy(cx, cy) || (g_selectionType == SELECTIONTYPE_TARGET && (g_unitHouseMissile != NULL || g_fremenTargetMode))) ? 8 : 254;
-				GUI_3DS_DrawTargetCursor(g_topScreenBuffer, TOP_WIDTH, cx, cy, ringColor);
-			} else {
-				GUI_3DS_DrawCursor(g_topScreenBuffer, TOP_WIDTH, cx, cy);
-			}
-		}
+#if defined(__3DS__) && !defined(__NDS__)
+	if (useBattleStereo) {
+		bool cursorOnGlass = (scrollX != 0 || scrollY != 0 || g_selectionType == SELECTIONTYPE_PLACE || isBoxDragging || GUI_3DS_IsMenuOrDialogActive() || GUI_3DS_CustomMenuActive());
+		int cDisp = Stereo3DS_GetSmoothedCursorDisp(cx, cy, cursorOnGlass, s_stereoSlider);
+		RenderBattleOverlaysForEye(g_topScreenBuffer, g_topScreenUIMask, -1, s_stereoSlider, cDisp, wTiles, wCount, toastActive, cx, cy, scrollX, scrollY, showTargetCursor, targetRingColor);
+		RenderBattleOverlaysForEye(g_topScreenBufferRight, g_topScreenUIMaskRight, +1, s_stereoSlider, cDisp, wTiles, wCount, toastActive, cx, cy, scrollX, scrollY, showTargetCursor, targetRingColor);
+		g_3dsStereoActive = true;
+		return;
 	}
+#endif
+	RenderBattleOverlaysForEye(g_topScreenBuffer, g_topScreenUIMask, 0, 0.0f, 0, wTiles, wCount, toastActive, cx, cy, scrollX, scrollY, showTargetCursor, targetRingColor);
 }
 
 static const char *GUI_3DS_GetActionLabel(uint16 action)

@@ -98,6 +98,7 @@ bool Video_Init(int screen_magnification, VideoScaleFilter filter)
 
 	osSetSpeedupEnable(true);
 	gfxInitDefault();
+	gfxSet3D(true);
 	gfxSetDoubleBuffering(GFX_TOP, true);
 	gfxSetDoubleBuffering(GFX_BOTTOM, true);
 
@@ -230,6 +231,49 @@ static void Video_BlitRotatedBGR8(u8 *fb, const uint8 *src, const uint8 *maskBuf
 	}
 }
 
+static void Video_BlitTopEye(u8 *fbTop, const uint8 *srcBuf, const uint8 *maskBuf, bool modalActive)
+{
+	if (fbTop == NULL || srcBuf == NULL) return;
+	if (!modalActive) {
+		Video_BlitRotatedBGR8(fbTop, srcBuf, maskBuf, TOP_WIDTH, s_maskLUT32);
+		return;
+	}
+	const int px0 = (TOP_WIDTH - POPUP_WIDTH) / 2;
+	const int py0 = (TOP_HEIGHT - POPUP_HEIGHT) / 2;
+	const int px1 = px0 + POPUP_WIDTH;
+	const int py1 = py0 + POPUP_HEIGHT;
+	const int stride = TOP_WIDTH;
+	const int stride2 = TOP_WIDTH * 2;
+	const int stride3 = TOP_WIDTH * 3;
+	const int stride4 = TOP_WIDTH * 4;
+	for (int x0 = 0; x0 < TOP_WIDTH; x0 += 16) {
+		int xEnd = x0 + 16;
+		if (xEnd > TOP_WIDTH) xEnd = TOP_WIDTH;
+		for (int x = x0; x < xEnd; x++) {
+			bool inX = (x >= px0 && x < px1);
+			const uint8 *s = srcBuf + 239 * stride + x;
+			const uint8 *m = maskBuf + 239 * stride + x;
+			uint32 *dst32 = (uint32 *)(fbTop + x * 720);
+			for (int yTop = 239; yTop >= 3; yTop -= 4) {
+				const uint32 (*in0)[256] = (inX && yTop >= py0 && yTop < py1) ? s_maskLUT32 : s_maskDimLUT32;
+				const uint32 (*in1)[256] = (inX && (yTop - 1) >= py0 && (yTop - 1) < py1) ? s_maskLUT32 : s_maskDimLUT32;
+				const uint32 (*in2)[256] = (inX && (yTop - 2) >= py0 && (yTop - 2) < py1) ? s_maskLUT32 : s_maskDimLUT32;
+				const uint32 (*in3)[256] = (inX && (yTop - 3) >= py0 && (yTop - 3) < py1) ? s_maskLUT32 : s_maskDimLUT32;
+				uint32 c0 = in0[m[0] & 7][s[0]];
+				uint32 c1 = in1[m[-stride] & 7][s[-stride]];
+				uint32 c2 = in2[m[-stride2] & 7][s[-stride2]];
+				uint32 c3 = in3[m[-stride3] & 7][s[-stride3]];
+				dst32[0] = c0 | (c1 << 24);
+				dst32[1] = (c1 >> 8) | (c2 << 16);
+				dst32[2] = (c2 >> 16) | (c3 << 8);
+				dst32 += 3;
+				s -= stride4;
+				m -= stride4;
+			}
+		}
+	}
+}
+
 void Video_Tick(void)
 {
 	if (!s_video_initialized) return;
@@ -241,58 +285,24 @@ void Video_Tick(void)
 
 	Input_3DS_Poll();
 
+	GUI_3DS_SetStereoSlider(osGet3DSliderState());
 	GUI_3DS_RenderTopScreen();
 	GUI_3DS_RenderBottomScreen();
 
 	/* Blit to 3DS hardware framebuffers */
 	u16 topW, topH;
-	u8 *fbTop = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, &topW, &topH);
+	u8 *fbTopL = gfxGetFramebuffer(GFX_TOP, GFX_LEFT, &topW, &topH);
 
 	u16 botW, botH;
 	u8 *fbBot = gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, &botW, &botH);
 
 	const bool modalActive = g_3dsModalMessageActive;
 
-	/* Top Screen: 400x240 to 240x400 rotated BGR8 */
-	if (fbTop != NULL && g_topScreenBuffer != NULL) {
-		if (!modalActive) {
-			Video_BlitRotatedBGR8(fbTop, g_topScreenBuffer, g_topScreenUIMask, TOP_WIDTH, s_maskLUT32);
-		} else {
-			const int px0 = (TOP_WIDTH - POPUP_WIDTH) / 2;
-			const int py0 = (TOP_HEIGHT - POPUP_HEIGHT) / 2;
-			const int px1 = px0 + POPUP_WIDTH;
-			const int py1 = py0 + POPUP_HEIGHT;
-			const int stride = TOP_WIDTH;
-			const int stride2 = TOP_WIDTH * 2;
-			const int stride3 = TOP_WIDTH * 3;
-			const int stride4 = TOP_WIDTH * 4;
-			for (int x0 = 0; x0 < TOP_WIDTH; x0 += 16) {
-				int xEnd = x0 + 16;
-				if (xEnd > TOP_WIDTH) xEnd = TOP_WIDTH;
-				for (int x = x0; x < xEnd; x++) {
-					bool inX = (x >= px0 && x < px1);
-					const uint8 *s = g_topScreenBuffer + 239 * stride + x;
-					const uint8 *m = g_topScreenUIMask + 239 * stride + x;
-					uint32 *dst32 = (uint32 *)(fbTop + x * 720);
-					for (int yTop = 239; yTop >= 3; yTop -= 4) {
-						const uint32 (*in0)[256] = (inX && yTop >= py0 && yTop < py1) ? s_maskLUT32 : s_maskDimLUT32;
-						const uint32 (*in1)[256] = (inX && (yTop - 1) >= py0 && (yTop - 1) < py1) ? s_maskLUT32 : s_maskDimLUT32;
-						const uint32 (*in2)[256] = (inX && (yTop - 2) >= py0 && (yTop - 2) < py1) ? s_maskLUT32 : s_maskDimLUT32;
-						const uint32 (*in3)[256] = (inX && (yTop - 3) >= py0 && (yTop - 3) < py1) ? s_maskLUT32 : s_maskDimLUT32;
-						uint32 c0 = in0[m[0] & 7][s[0]];
-						uint32 c1 = in1[m[-stride] & 7][s[-stride]];
-						uint32 c2 = in2[m[-stride2] & 7][s[-stride2]];
-						uint32 c3 = in3[m[-stride3] & 7][s[-stride3]];
-						dst32[0] = c0 | (c1 << 24);
-						dst32[1] = (c1 >> 8) | (c2 << 16);
-						dst32[2] = (c2 >> 16) | (c3 << 8);
-						dst32 += 3;
-						s -= stride4;
-						m -= stride4;
-					}
-				}
-			}
-		}
+	/* Top Screen: 400x240 to 240x400 rotated BGR8 (Left eye + optional Right eye for 3D) */
+	Video_BlitTopEye(fbTopL, g_topScreenBuffer, g_topScreenUIMask, modalActive);
+	if (g_3dsStereoActive && g_topScreenBufferRight != NULL) {
+		u8 *fbTopR = gfxGetFramebuffer(GFX_TOP, GFX_RIGHT, &topW, &topH);
+		Video_BlitTopEye(fbTopR, g_topScreenBufferRight, g_topScreenUIMaskRight, modalActive);
 	}
 
 	/* Bottom Screen: 320x240 to 240x320 rotated BGR8 */
@@ -301,7 +311,8 @@ void Video_Tick(void)
 	}
 
 	gfxFlushBuffers();
-	gfxSwapBuffers();
+	gfxScreenSwapBuffers(GFX_TOP, g_3dsStereoActive);
+	gfxScreenSwapBuffers(GFX_BOTTOM, false);
 	/* Video_Tick is already paced by the engine timer. Blocking here delays
 	 * its 120 Hz music sequencer and bunches MIDI events after every frame. */
 

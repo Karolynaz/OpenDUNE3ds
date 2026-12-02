@@ -25,6 +25,12 @@ extern uint8 *g_topScreenBuffer;
 extern uint8 *g_bottomScreenBuffer;
 extern uint8 g_topScreenUIMask[TOP_WIDTH * TOP_HEIGHT];
 extern uint8 g_bottomScreenUIMask[BOTTOM_WIDTH * BOTTOM_HEIGHT];
+#if !defined(__NDS__)
+extern uint8 *g_topScreenBufferRight;
+extern uint8 g_topScreenUIMaskRight[TOP_WIDTH * TOP_HEIGHT];
+extern bool g_3dsStereoActive;
+void GUI_3DS_SetStereoSlider(float slider);
+#endif
 extern int16 g_cursor3DS_X;
 extern int16 g_cursor3DS_Y;
 extern bool g_3dsModalMessageActive;
